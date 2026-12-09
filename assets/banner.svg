@@ -4,18 +4,15 @@
       <stop offset="0%" stop-color="#121A2E" stop-opacity="0.48"/>
       <stop offset="100%" stop-color="#121A2E" stop-opacity="0"/>
     </radialGradient>
-
     <clipPath id="summary-clip">
       <rect x="64" y="396" width="862" height="56" rx="6"/>
     </clipPath>
-
     <g id="card">
       <rect x="0" y="0" width="50" height="56" rx="6" fill="#1B3350"/>
       <rect x="8" y="16" width="34" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
       <rect x="8" y="28" width="22" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
       <rect x="8" y="40" width="28" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
     </g>
-
     <g id="kept-card">
       <use href="#card"/>
       <rect x="0" y="0" width="50" height="56" rx="6" fill="none" stroke="#38BDF8" stroke-width="1"/>
@@ -43,18 +40,14 @@
 
   <g id="before-row">
     <rect x="64" y="176" width="1152" height="8" rx="4" fill="#38BDF8" fill-opacity="0.9"/>
-
     <g id="threshold-ticks">
       <line x1="352" y1="168" x2="352" y2="192" stroke="#0B1020" stroke-width="2"/>
       <text x="352" y="162" font-size="10" fill="#64748B" text-anchor="middle">L1</text>
-
       <line x1="640" y1="168" x2="640" y2="192" stroke="#0B1020" stroke-width="2"/>
       <text x="640" y="162" font-size="10" fill="#64748B" text-anchor="middle">L2</text>
-
       <line x1="986" y1="168" x2="986" y2="192" stroke="#0B1020" stroke-width="2"/>
       <text x="986" y="162" font-size="10" fill="#64748B" text-anchor="middle">L3</text>
     </g>
-
     <g id="before-cards">
       <use href="#card" x="64" y="200"/>
       <use href="#card" x="122" y="200"/>
@@ -77,19 +70,62 @@
       <use href="#card" x="1108" y="200"/>
       <use href="#card" x="1166" y="200"/>
     </g>
+    <g id="before-numbers">
+      <text x="89" y="253" font-size="10" fill="#64748B" text-anchor="middle">b1</text>
+      <text x="147" y="253" font-size="10" fill="#64748B" text-anchor="middle">b2</text>
+      <text x="205" y="253" font-size="10" fill="#64748B" text-anchor="middle">b3</text>
+      <text x="263" y="253" font-size="10" fill="#64748B" text-anchor="middle">b4</text>
+      <text x="321" y="253" font-size="10" fill="#64748B" text-anchor="middle">b5</text>
+      <text x="379" y="253" font-size="10" fill="#64748B" text-anchor="middle">b6</text>
+      <text x="437" y="253" font-size="10" fill="#64748B" text-anchor="middle">b7</text>
+      <text x="495" y="253" font-size="10" fill="#64748B" text-anchor="middle">b8</text>
+      <text x="553" y="253" font-size="10" fill="#64748B" text-anchor="middle">b9</text>
+      <text x="611" y="253" font-size="10" fill="#64748B" text-anchor="middle">b10</text>
+      <text x="669" y="253" font-size="10" fill="#64748B" text-anchor="middle">b11</text>
+      <text x="727" y="253" font-size="10" fill="#64748B" text-anchor="middle">b12</text>
+      <text x="785" y="253" font-size="10" fill="#64748B" text-anchor="middle">b13</text>
+      <text x="843" y="253" font-size="10" fill="#64748B" text-anchor="middle">b14</text>
+      <text x="901" y="253" font-size="10" fill="#64748B" text-anchor="middle">b15</text>
+      <text x="959" y="253" font-size="10" fill="#64748B" text-anchor="middle">b16</text>
+      <text x="1017" y="253" font-size="10" fill="#64748B" text-anchor="middle">b17</text>
+      <text x="1075" y="253" font-size="10" fill="#64748B" text-anchor="middle">b18</text>
+      <text x="1133" y="253" font-size="10" fill="#64748B" text-anchor="middle">b19</text>
+      <text x="1191" y="253" font-size="10" fill="#64748B" text-anchor="middle">b20</text>
+    </g>
+  </g>
+
+  <g id="selection">
+    <rect x="177" y="197" width="56" height="62" rx="9" fill="none" stroke="#F59E0B" stroke-width="1.5"/>
+    <rect x="409" y="197" width="56" height="62" rx="9" fill="none" stroke="#F59E0B" stroke-width="1.5"/>
+    <rect x="641" y="197" width="56" height="62" rx="9" fill="none" stroke="#F59E0B" stroke-width="1.5"/>
+    <rect x="815" y="197" width="56" height="62" rx="9" fill="none" stroke="#F59E0B" stroke-width="1.5"/>
+    <text x="205" y="253" font-size="10" fill="#FCD34D" text-anchor="middle">b3</text>
+    <text x="437" y="253" font-size="10" fill="#FCD34D" text-anchor="middle">b7</text>
+    <text x="669" y="253" font-size="10" fill="#FCD34D" text-anchor="middle">b11</text>
+    <text x="843" y="253" font-size="10" fill="#FCD34D" text-anchor="middle">b14</text>
+  </g>
+
+  <g id="links" fill="none" stroke="#F59E0B" stroke-width="1.5" stroke-opacity="0.55" stroke-dasharray="4 4" stroke-linejoin="round">
+    <polyline points="205,259 205,330 265,396"/>
+    <polyline points="437,259 437,330 400,396"/>
+    <polyline points="669,259 669,330 590,396"/>
+    <polyline points="843,259 843,330 730,396"/>
+    <circle cx="265" cy="396" r="3" fill="#F59E0B" stroke="none"/>
+    <circle cx="400" cy="396" r="3" fill="#F59E0B" stroke="none"/>
+    <circle cx="590" cy="396" r="3" fill="#F59E0B" stroke="none"/>
+    <circle cx="730" cy="396" r="3" fill="#F59E0B" stroke="none"/>
   </g>
 
   <g id="after-row">
-    <rect x="64" y="372" width="288" height="8" rx="4" fill="#38BDF8" fill-opacity="0.9"/>
-    <text x="364" y="380" font-size="12" fill="#94A3B8">25% left</text>
-
+    <rect x="928" y="372" width="288" height="8" rx="4" fill="#38BDF8" fill-opacity="0.9"/>
+    <text x="918" y="380" font-size="12" fill="#94A3B8" text-anchor="end">25% kept</text>
     <g id="summary-node">
       <rect x="58" y="390" width="874" height="68" rx="10" fill="none" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 6"/>
       <rect x="64" y="396" width="862" height="56" rx="6" fill="#F59E0B" fill-opacity="0.10" stroke="#F59E0B" stroke-width="1.5"/>
       <path d="M912 396 L926 396 L926 410 Z" fill="#F59E0B" fill-opacity="0.35" clip-path="url(#summary-clip)"/>
-      <text x="495" y="428" font-size="13" font-weight="500" fill="#FCD34D" text-anchor="middle">summary — replaces the earlier nodes</text>
+      <text x="495" y="421" font-size="13" font-weight="500" fill="#FCD34D" text-anchor="middle">summary — replaces the folded blocks</text>
+      <text x="495" y="440" font-size="10" fill="#F59E0B" text-anchor="middle">folded b1–b15</text>
     </g>
-
     <g id="kept-tail">
       <use href="#kept-card" x="934" y="396"/>
       <use href="#kept-card" x="992" y="396"/>
@@ -97,10 +133,17 @@
       <use href="#kept-card" x="1108" y="396"/>
       <use href="#kept-card" x="1166" y="396"/>
     </g>
+    <g id="kept-numbers">
+      <text x="959" y="449" font-size="10" fill="#94A3B8" text-anchor="middle">b16</text>
+      <text x="1017" y="449" font-size="10" fill="#94A3B8" text-anchor="middle">b17</text>
+      <text x="1075" y="449" font-size="10" fill="#94A3B8" text-anchor="middle">b18</text>
+      <text x="1133" y="449" font-size="10" fill="#94A3B8" text-anchor="middle">b19</text>
+      <text x="1191" y="449" font-size="10" fill="#94A3B8" text-anchor="middle">b20</text>
+    </g>
   </g>
 
   <g id="footer">
-    <text x="64" y="560" font-size="14" fill="#64748B">选中的块逐字保留，摘要替换更早的节点 —— 摘要之前的字节保持可缓存</text>
+    <text x="64" y="560" font-size="14" fill="#64748B">模型自由挑选要折叠的块 b3 · b7 · b11 · b14，摘要承接被折叠的区间，其后的字节保持可缓存</text>
     <text x="1214" y="560" font-size="16" font-weight="600" fill="#F59E0B" text-anchor="end">−75% tokens</text>
   </g>
 </svg>
