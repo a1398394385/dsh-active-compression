@@ -1,0 +1,57 @@
+/**
+ * `acc/compress` 统计行的纯聚合函数，Host 与浏览器端共用。
+ * @module
+ */
+
+import type { AccCompressionStatRow, AccStatsSummary } from './types.ts'
+
+/**
+ * 根据压缩记录列表计算全局统计汇总。
+ * @param rows - 单次压缩记录明细。
+ * @returns 聚合后的总览指标。
+ */
+export function summarizeAccRows(rows: readonly AccCompressionStatRow[]): AccStatsSummary {
+  let strongCompressions = 0
+  let forcedCompressions = 0
+  let totalSavedTokens = 0
+  let totalAvoidedTokens = 0
+  let totalCompressedBlocks = 0
+  let totalSummaryTokens = 0
+  let totalExtraInput = 0
+  let totalExtraOutput = 0
+  let totalExtraCacheRead = 0
+  let totalExtraCacheWrite = 0
+  let totalPageFaults = 0
+  let totalRequestsAfter = 0
+
+  for (const row of rows) {
+    if (row.method === 'strong') strongCompressions += 1
+    if (row.forced) forcedCompressions += 1
+    totalSavedTokens += row.savedTokens
+    totalAvoidedTokens += row.avoidedTokens
+    totalCompressedBlocks += row.compressedCount
+    totalSummaryTokens += row.summaryTokens
+    totalExtraInput += row.extraInput
+    totalExtraOutput += row.extraOutput
+    totalExtraCacheRead += row.extraCacheRead
+    totalExtraCacheWrite += row.extraCacheWrite
+    totalPageFaults += row.pageFaults
+    totalRequestsAfter += row.requestsAfter
+  }
+
+  return {
+    totalCompressions: rows.length,
+    strongCompressions,
+    forcedCompressions,
+    totalSavedTokens,
+    totalAvoidedTokens,
+    totalCompressedBlocks,
+    averageSummaryTokens: rows.length === 0 ? 0 : Math.round(totalSummaryTokens / rows.length),
+    totalExtraInput,
+    totalExtraOutput,
+    totalExtraCacheRead,
+    totalExtraCacheWrite,
+    totalPageFaults,
+    averageRequestsAfter: rows.length === 0 ? 0 : totalRequestsAfter / rows.length,
+  }
+}

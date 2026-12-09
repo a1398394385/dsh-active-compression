@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <radialGradient id="bg-wash" cx="0.14" cy="0.88" r="0.65">
+      <stop offset="0%" stop-color="#121A2E" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#121A2E" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="summary-clip">
+      <rect x="64" y="396" width="862" height="56" rx="6"/>
+    </clipPath>
+
+    <g id="card">
+      <rect x="0" y="0" width="50" height="56" rx="6" fill="#1B3350"/>
+      <rect x="8" y="16" width="34" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
+      <rect x="8" y="28" width="22" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
+      <rect x="8" y="40" width="28" height="2" rx="1" fill="#7DD3FC" fill-opacity="0.45"/>
+    </g>
+
+    <g id="kept-card">
+      <use href="#card"/>
+      <rect x="0" y="0" width="50" height="56" rx="6" fill="none" stroke="#38BDF8" stroke-width="1"/>
+      <g fill="none" stroke="#94A3B8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M36 6 A3.5 3.5 0 0 1 43 6"/>
+        <rect x="36" y="6" width="7" height="5" rx="1"/>
+      </g>
+    </g>
+  </defs>
+
+  <g id="background">
+    <rect x="0" y="0" width="1280" height="640" fill="#0B1020"/>
+    <rect x="0" y="0" width="1280" height="640" fill="url(#bg-wash)"/>
+  </g>
+
+  <g id="header">
+    <text x="64" y="98" font-size="34" font-weight="600" fill="#E2E8F0" letter-spacing="-0.5">dsh-active-compression</text>
+    <text x="64" y="128" font-size="15" font-weight="400" fill="#94A3B8">Model-driven context compaction with prefix-stable summaries</text>
+  </g>
+
+  <g id="alignment-guides" stroke="#334155" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.6">
+    <line x1="64" y1="160" x2="64" y2="470"/>
+    <line x1="1216" y1="160" x2="1216" y2="470"/>
+  </g>
+
+  <g id="before-row">
+    <rect x="64" y="176" width="1152" height="8" rx="4" fill="#38BDF8" fill-opacity="0.9"/>
+
+    <g id="threshold-ticks">
+      <line x1="352" y1="168" x2="352" y2="192" stroke="#0B1020" stroke-width="2"/>
+      <text x="352" y="162" font-size="10" fill="#64748B" text-anchor="middle">L1</text>
+
+      <line x1="640" y1="168" x2="640" y2="192" stroke="#0B1020" stroke-width="2"/>
+      <text x="640" y="162" font-size="10" fill="#64748B" text-anchor="middle">L2</text>
+
+      <line x1="986" y1="168" x2="986" y2="192" stroke="#0B1020" stroke-width="2"/>
+      <text x="986" y="162" font-size="10" fill="#64748B" text-anchor="middle">L3</text>
+    </g>
+
+    <g id="before-cards">
+      <use href="#card" x="64" y="200"/>
+      <use href="#card" x="122" y="200"/>
+      <use href="#card" x="180" y="200"/>
+      <use href="#card" x="238" y="200"/>
+      <use href="#card" x="296" y="200"/>
+      <use href="#card" x="354" y="200"/>
+      <use href="#card" x="412" y="200"/>
+      <use href="#card" x="470" y="200"/>
+      <use href="#card" x="528" y="200"/>
+      <use href="#card" x="586" y="200"/>
+      <use href="#card" x="644" y="200"/>
+      <use href="#card" x="702" y="200"/>
+      <use href="#card" x="760" y="200"/>
+      <use href="#card" x="818" y="200"/>
+      <use href="#card" x="876" y="200"/>
+      <use href="#card" x="934" y="200"/>
+      <use href="#card" x="992" y="200"/>
+      <use href="#card" x="1050" y="200"/>
+      <use href="#card" x="1108" y="200"/>
+      <use href="#card" x="1166" y="200"/>
+    </g>
+  </g>
+
+  <g id="after-row">
+    <rect x="64" y="372" width="288" height="8" rx="4" fill="#38BDF8" fill-opacity="0.9"/>
+    <text x="364" y="380" font-size="12" fill="#94A3B8">25% left</text>
+
+    <g id="summary-node">
+      <rect x="58" y="390" width="874" height="68" rx="10" fill="none" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 6"/>
+      <rect x="64" y="396" width="862" height="56" rx="6" fill="#F59E0B" fill-opacity="0.10" stroke="#F59E0B" stroke-width="1.5"/>
+      <path d="M912 396 L926 396 L926 410 Z" fill="#F59E0B" fill-opacity="0.35" clip-path="url(#summary-clip)"/>
+      <text x="495" y="428" font-size="13" font-weight="500" fill="#FCD34D" text-anchor="middle">summary — replaces the earlier nodes</text>
+    </g>
+
+    <g id="kept-tail">
+      <use href="#kept-card" x="934" y="396"/>
+      <use href="#kept-card" x="992" y="396"/>
+      <use href="#kept-card" x="1050" y="396"/>
+      <use href="#kept-card" x="1108" y="396"/>
+      <use href="#kept-card" x="1166" y="396"/>
+    </g>
+  </g>
+
+  <g id="footer">
+    <text x="64" y="560" font-size="14" fill="#64748B">选中的块逐字保留，摘要替换更早的节点 —— 摘要之前的字节保持可缓存</text>
+    <text x="1214" y="560" font-size="16" font-weight="600" fill="#F59E0B" text-anchor="end">−75% tokens</text>
+  </g>
+</svg>

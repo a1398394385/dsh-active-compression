@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compression de contexte active",
+    "description": "Permet au modèle de replier son historique en un résumé avec ses propres outils et de recevoir des avis gradués lorsque le contexte approche de sa limite."
+  }
+}

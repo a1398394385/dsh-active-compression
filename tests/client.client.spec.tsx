@@ -1,0 +1,552 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict'
+import { useEffect, useState } from 'react'
+import { Context, Service } from '@deepseek-ai/cordis'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { allowAllAccess, contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
+import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { RemoteError, type RemoteResult, type TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  apply, AccSettingsSection, NS, type AccSettingsInjected, type AccSettingsSectionProps,
+} from '../src/client/index.ts'
+import type { AccOverviewSnapshot } from '../src/types.ts'
+
+const contribution: TypertRemoteContribution = { package: 'dsh-active-compression', descriptors: [] }
+
+function assertInjected(value: Record<string, unknown>): asserts value is Record<string, unknown> & AccSettingsInjected {
+  assert(typeof value.load === 'function')
+  assert(typeof value.toggleAllPresets === 'function')
+  assert(typeof value.togglePreset === 'function')
+  assert(typeof value.hooks === 'object' && value.hooks !== null)
+  const hooks = value.hooks as Record<string, unknown>
+  assert(typeof hooks.accOverview === 'object' && hooks.accOverview !== null)
+  assert(typeof hooks.accConfig === 'object' && hooks.accConfig !== null)
+}
+
+function unusedHook(): never {
+  throw new Error('This section does not read global slot sources')
+}
+
+function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverviewSnapshot {
+  return {
+    writable: true,
+    presets: [
+      {
+        entryId: 'preset-standard',
+        presetId: 'standard',
+        name: 'Standard',
+        autoCompactionDisabled: false,
+        manualCompactHidden: false,
+        accReady: false,
+      },
+      {
+        entryId: 'preset-minimal',
+        presetId: 'minimal',
+        autoCompactionDisabled: true,
+        manualCompactHidden: true,
+        accReady: true,
+      },
+    ],
+    allPresetsAccReady: false,
+    summary: {
+      totalCompressions: 2,
+      strongCompressions: 1,
+      forcedCompressions: 1,
+      totalSavedTokens: 1_250_000,
+      totalAvoidedTokens: 12_404_000,
+      totalCompressedBlocks: 12,
+      averageSummaryTokens: 12_500,
+      totalExtraInput: 300,
+      totalExtraOutput: 100,
+      totalExtraCacheRead: 2_700,
+      totalExtraCacheWrite: 0,
+      totalPageFaults: 1,
+      averageRequestsAfter: 6,
+    },
+    rows: [
+      {
+        id: 's1:5',
+        sessionId: 's1',
+        sessionTitle: 'Investigate bug',
+        agentPreset: 'standard',
+        model: 'deepseek-chat',
+        timestamp: 1_700_000_000_000,
+        seq: 5,
+        method: 'normal',
+        forced: false,
+        degradedAppend: false,
+        depth: 1,
+        compressedCount: 5,
+        keptCount: 2,
+        tokensBefore: 18_000,
+        tokensAfter: 6_000,
+        savedTokens: 12_000,
+        avoidedTokens: 24_000,
+        requestsAfter: 2,
+        promptDropTokens: 500,
+        prefixRetention: 0.8,
+        pageFaults: 1,
+        statusTokens: 320,
+        hints: 2,
+        extraInput: 100,
+        extraOutput: 40,
+        extraCacheRead: 900,
+        extraCacheWrite: 0,
+        summaryTokens: 450,
+        supersedesCount: 0,
+      },
+      {
+        id: 's2:9',
+        sessionId: 's2',
+        model: 'deepseek-reasoner',
+        timestamp: 1_700_000_100_000,
+        seq: 9,
+        method: 'strong',
+        forced: true,
+        degradedAppend: true,
+        depth: 2,
+        compressedCount: 7,
+        keptCount: 0,
+        tokensBefore: 1_300_000,
+        tokensAfter: 62_000,
+        savedTokens: 1_238_000,
+        avoidedTokens: 12_380_000,
+        requestsAfter: 10,
+        promptDropTokens: null,
+        prefixRetention: null,
+        pageFaults: 0,
+        statusTokens: null,
+        hints: null,
+        extraInput: 200,
+        extraOutput: 60,
+        extraCacheRead: 1_800,
+        extraCacheWrite: 0,
+        summaryTokens: 24_550,
+        supersedesCount: 1,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+/** 设置服务的最小替身：固定一个 ready 的 namespace，记录提交的字段操作。 */
+function makeConfigForms(value: Record<string, unknown>, mutate: (ops: unknown[], revision?: number) => Promise<boolean>) {
+  const snapshot = { status: 'ready' as const, value, base: {}, user: value, writable: true, revision: 3 }
+  const mirror = {
+    getSnapshot: () => ({
+      status: 'ready' as const,
+      view: { namespaces: [{ ns: 'active-compression' }], writable: true, hasDocument: true },
+      error: null,
+    }),
+    subscribe: () => () => {},
+    ensure: async () => {},
+  }
+  return {
+    describe: () => mirror,
+    get: () => ({
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      mutate,
+    }),
+  }
+}
+
+async function setupClient(
+  overviewFn: (signal: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>,
+  toggleFn: (enabled: boolean, signal: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>,
+  configForms?: unknown,
+  toggleOneFn?: (entryId: string, enabled: boolean, signal: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>,
+) {
+  const ctx = new Context()
+  const unmountRemote = vi.fn(async () => {})
+  class TestRemote extends Service {
+    constructor() { super(ctx, 'remote') }
+    $on() { return () => {} }
+    async $mount(value: TypertRemoteContribution) {
+      expect(value).toBe(contribution)
+      return unmountRemote
+    }
+  }
+  new TestRemote()
+  ctx.provide('remote.activeCompression', {
+    overview: overviewFn,
+    setPresetsAccEnabled: (enabled: boolean, entryId: string, signal: AbortSignal) =>
+      entryId === ''
+        ? toggleFn(enabled, signal)
+        : (toggleOneFn ?? ((_entryId: string, next: boolean, nextSignal: AbortSignal) => toggleFn(next, nextSignal)))(entryId, enabled, signal),
+  } as never)
+  ctx.provide('locale', new LocaleRuntime(ctx))
+  if (configForms !== undefined) ctx.provide('configForms', configForms as never)
+  await ctx.plugin(SlotRegistry)
+  ctx.slots.register({
+    name: 'root',
+    children: { 'settings.section': { kind: 'list', scope: 'root' } },
+  } as never, () => null)
+
+  const fiber = ctx.plugin({
+    inject: ['remote', 'slots', 'locale'],
+    apply: (child: Context) => apply(child, contribution),
+  })
+  await waitFor(() => {
+    expect(ctx.slots.entries('settings.section')).toHaveLength(1)
+  })
+  const entry = ctx.slots.entries('settings.section')[0]!
+  expect(resolveSlotLabel((entry.options as { label?: string | (() => string) }).label)).toBe('Active context compression')
+  assert(typeof entry.inject === 'function')
+  const rawInjected = (entry.inject as () => Record<string, unknown>)()
+  assertInjected(rawInjected)
+  const injected: AccSettingsInjected = rawInjected
+  return { ctx, fiber, injected, unmountRemote }
+}
+
+function renderSection(ctx: Context, injected: AccSettingsInjected) {
+  const ReactWrapper = () => {
+    const [, setTick] = useState(0)
+    useEffect(() => {
+      const unsubOverview = injected.hooks.accOverview.subscribe(() => { setTick(n => n + 1) })
+      const unsubConfig = injected.hooks.accConfig.subscribe(() => { setTick(n => n + 1) })
+      return () => {
+        unsubOverview()
+        unsubConfig()
+      }
+    }, [])
+    const props: AccSettingsSectionProps = {
+      close: () => {},
+      t: ctx.locale.bind(NS),
+      usePanelInfo: unusedHook,
+      useSessions: unusedHook,
+      useSessionStatus: unusedHook,
+      useSessionRetainInfo: unusedHook,
+      useWorkspaces: unusedHook,
+      useResource: unusedHook,
+      ...allowAllAccess,
+      useContextMenu: contextMenuHook(),
+      useAccOverview: selector => selector(injected.hooks.accOverview.getSnapshot()),
+      useAccConfig: selector => selector(injected.hooks.accConfig.getSnapshot()),
+      load: injected.load,
+      toggleAllPresets: injected.toggleAllPresets,
+      togglePreset: injected.togglePreset,
+    }
+    return <AccSettingsSection {...props} />
+  }
+  return render(<ReactWrapper />)
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('active-compression client settings & stats section', () => {
+  it('renders preset controls, toggles presets, filters models, and cleans up on dispose', async () => {
+    let current = makeSnapshot()
+    const overview = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggle = vi.fn(async (enabled: boolean) => {
+      current = makeSnapshot({
+        allPresetsAccReady: enabled,
+        presets: current.presets.map(p => ({
+          ...p,
+          autoCompactionDisabled: enabled,
+          manualCompactHidden: enabled,
+          accReady: enabled,
+        })),
+      })
+      return { ok: true as const, value: current }
+    })
+
+    const { ctx, injected, unmountRemote } = await setupClient(overview, toggle)
+    renderSection(ctx, injected)
+
+    await waitFor(() => {
+      expect(screen.getByText('Standard')).toBeTruthy()
+    })
+    expect(screen.getByText('Investigate bug')).toBeTruthy()
+    expect(screen.getByText('Untitled session')).toBeTruthy()
+    expect(screen.getByText('1.25M')).toBeTruthy()
+    expect(screen.getByText('12.5K')).toBeTruthy()
+
+    // Filter by model.
+    const select = screen.getByLabelText('Filter by model') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'deepseek-chat' } })
+    expect(screen.getByText('Investigate bug')).toBeTruthy()
+    expect(screen.queryByText('Untitled session')).toBeNull()
+    fireEvent.change(select, { target: { value: '' } })
+    expect(screen.getByText('Untitled session')).toBeTruthy()
+
+    // Aggregate cards recompute over the selected range; both fixtures are far in the past.
+    expect(screen.getByText('12.40M')).toBeTruthy()
+    expect(screen.getByText('avoided 24.0K')).toBeTruthy()
+    expect(screen.getByText('80%')).toBeTruthy()
+    const rangeSelect = screen.getByLabelText('Time range') as HTMLSelectElement
+    fireEvent.change(rangeSelect, { target: { value: '24h' } })
+    expect(screen.queryByText('Investigate bug')).toBeNull()
+    expect(screen.getByText('No active compression events recorded yet.')).toBeTruthy()
+    fireEvent.change(rangeSelect, { target: { value: 'all' } })
+    expect(screen.getByText('Investigate bug')).toBeTruthy()
+
+    // Toggle all presets to ACC active.
+    const enableBtn = screen.getByRole('button', { name: 'Take over all' })
+    fireEvent.click(enableBtn)
+    await waitFor(() => {
+      expect(toggle).toHaveBeenCalledWith(true, expect.any(AbortSignal))
+      expect(screen.getByText('All presets use active compression')).toBeTruthy()
+    })
+
+    // Restore presets back to native compaction.
+    const restoreBtn = screen.getByRole('button', { name: 'Restore all' })
+    fireEvent.click(restoreBtn)
+    await waitFor(() => {
+      expect(toggle).toHaveBeenCalledWith(false, expect.any(AbortSignal))
+      expect(screen.getByText('Built-in compaction active on presets')).toBeTruthy()
+    })
+
+    // Refresh button and connection/reset reload.
+    const beforeCalls = overview.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => { expect(overview.mock.calls.length).toBeGreaterThan(beforeCalls) })
+    ctx.emit('connection/reset')
+    await waitFor(() => { expect(overview.mock.calls.length).toBeGreaterThan(beforeCalls + 1) })
+
+    await ctx.fiber.dispose()
+    expect(unmountRemote).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggles one preset without touching the others', async () => {
+    let current = makeSnapshot({
+      writable: true,
+      allPresetsAccReady: false,
+      presets: [
+        { entryId: 'preset-standard', presetId: 'standard', name: 'Standard', autoCompactionDisabled: false, manualCompactHidden: false, accReady: false },
+        { entryId: 'preset-ptc', presetId: 'ptc', name: 'PTC', autoCompactionDisabled: true, manualCompactHidden: true, accReady: true },
+      ],
+    })
+    const overview = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggleAll = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggleOne = vi.fn(async (entryId: string, enabled: boolean) => {
+      current = {
+        ...current,
+        presets: current.presets.map(preset => preset.entryId === entryId
+          ? { ...preset, autoCompactionDisabled: enabled, manualCompactHidden: enabled, accReady: enabled }
+          : preset),
+        allPresetsAccReady: false,
+      }
+      return { ok: true as const, value: current }
+    })
+    const { ctx, injected } = await setupClient(overview, toggleAll, undefined, toggleOne)
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByText('Standard')).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: 'Use active compression' }))
+    await waitFor(() => {
+      expect(toggleOne).toHaveBeenCalledWith('preset-standard', true, expect.any(AbortSignal))
+      expect(screen.getByRole('button', { name: 'Restore native' })).toBeTruthy()
+    })
+    expect(toggleAll).not.toHaveBeenCalled()
+  })
+
+  it('surfaces load and toggle failures, read-only state, and empty states', async () => {
+    let mode: 'fail-ok' | 'fail-throw' | 'readonly' | 'empty' = 'fail-ok'
+    let toggleMode: 'fail-ok' | 'fail-throw' = 'fail-ok'
+    const overview = vi.fn(async (): Promise<RemoteResult<AccOverviewSnapshot>> => {
+      if (mode === 'fail-ok') return { ok: false, error: new RemoteError('activeCompression/toggle-failed', 'boom', { message: 'boom' }) }
+      if (mode === 'fail-throw') throw new Error('network down')
+      if (mode === 'readonly') {
+        return {
+          ok: true,
+          value: makeSnapshot({
+            writable: false,
+            presets: [],
+            allPresetsAccReady: false,
+            rows: [],
+            summary: {
+              totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
+              totalSavedTokens: 0, totalAvoidedTokens: 0, totalCompressedBlocks: 0, averageSummaryTokens: 0,
+              totalExtraInput: 0, totalExtraOutput: 0, totalExtraCacheRead: 0, totalExtraCacheWrite: 0,
+              totalPageFaults: 0, averageRequestsAfter: 0,
+            },
+          }),
+        }
+      }
+      return {
+        ok: true,
+        value: makeSnapshot({
+          writable: true,
+          presets: [],
+          allPresetsAccReady: false,
+          rows: [],
+          summary: {
+            totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
+            totalSavedTokens: 0, totalCompressedBlocks: 0, averageSummaryTokens: 0,
+          },
+        }),
+      }
+    })
+    const toggle = vi.fn(async (): Promise<RemoteResult<AccOverviewSnapshot>> => {
+      if (toggleMode === 'fail-ok') return { ok: false, error: new RemoteError('activeCompression/toggle-failed', 'toggle boom', { message: 'toggle boom' }) }
+      throw 'string-failure'
+    })
+
+    const { ctx, injected } = await setupClient(overview, toggle)
+    renderSection(ctx, injected)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('boom')
+    })
+
+    mode = 'fail-throw'
+    await injected.load()
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('network down')
+    })
+
+    mode = 'readonly'
+    await injected.load()
+    await waitFor(() => {
+      expect(screen.getByText('Preset editing is unavailable in this deployment.')).toBeTruthy()
+      expect(screen.getByText('No active compression events recorded yet.')).toBeTruthy()
+    })
+
+    mode = 'empty'
+    await injected.load()
+    await waitFor(() => {
+      expect(screen.getByText('No editable agent presets were found in this profile.')).toBeTruthy()
+    })
+
+    await injected.toggleAllPresets(true)
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('toggle boom')
+    })
+
+    toggleMode = 'fail-throw'
+    await injected.toggleAllPresets(true)
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('string-failure')
+    })
+
+    // Calling load/toggle while already in-flight then disposing ignores late settlement and aborts.
+    let resolvePending!: (value: RemoteResult<AccOverviewSnapshot>) => void
+    overview.mockImplementationOnce(() => new Promise((resolve) => { resolvePending = resolve }))
+    const pendingLoad = injected.load()
+    const disposing = ctx.fiber.dispose()
+    resolvePending({ ok: true, value: makeSnapshot() })
+    await Promise.all([pendingLoad, disposing])
+    await injected.load()
+
+    // Setup failure inside ui.inject rolls back mounted Remote.
+    const badCtx = new Context()
+    const badUnmount = vi.fn(async () => {})
+    class BadRemote extends Service {
+      constructor() { super(badCtx, 'remote') }
+      $on() { return () => {} }
+      async $mount() { return badUnmount }
+    }
+    new BadRemote()
+    badCtx.provide('remote.activeCompression', { overview, setPresetsAccEnabled: toggle } as never)
+    badCtx.provide('locale', { register: () => { throw new Error('locale boom') } } as never)
+    await badCtx.plugin(SlotRegistry)
+    await expect(apply(badCtx, contribution)).rejects.toThrow('locale boom')
+    expect(badUnmount).toHaveBeenCalledTimes(1)
+
+    // Disposing during a rejected in-flight call also exits cleanly.
+    const lateErrCtx = new Context()
+    class LateErrRemote extends Service {
+      constructor() { super(lateErrCtx, 'remote') }
+      $on() { return () => {} }
+      async $mount() { return async () => {} }
+    }
+    new LateErrRemote()
+    let rejectPending!: (reason?: unknown) => void
+    lateErrCtx.provide('remote.activeCompression', {
+      overview: () => new Promise((_, reject) => { rejectPending = reject }),
+      setPresetsAccEnabled: toggle,
+    } as never)
+    lateErrCtx.provide('locale', new LocaleRuntime(lateErrCtx))
+    await lateErrCtx.plugin(SlotRegistry)
+    lateErrCtx.slots.register({ name: 'root', children: { 'settings.section': { kind: 'list', scope: 'root' } } } as never, () => null)
+    const lateFiber = lateErrCtx.plugin({
+      inject: ['remote', 'slots', 'locale'],
+      apply: (child: Context) => apply(child, contribution),
+    })
+    await waitFor(() => { expect(lateErrCtx.slots.entries('settings.section')).toHaveLength(1) })
+    const lateEntry = lateErrCtx.slots.entries('settings.section')[0]!
+    assert(typeof lateEntry.inject === 'function')
+    const lateInjected = (lateEntry.inject as () => Record<string, unknown>)()
+    assertInjected(lateInjected)
+    const rejectedLoad = lateInjected.load()
+    const disposingLate = lateFiber.dispose()
+    rejectPending(new Error('late boom'))
+    await Promise.all([rejectedLoad, disposingLate])
+  })
+
+  it('renders every compaction parameter and saves staged edits as one mutation', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const mutate = vi.fn(async () => true)
+    const configForms = makeConfigForms({ l1: 150, l1Unit: 'fixed' }, mutate)
+
+    const { ctx, injected } = await setupClient(overview, toggle, configForms)
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(12)
+    expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
+
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Activation line (l1)'), { target: { value: '200' } })
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['l1'], value: 200 }], 3)
+    })
+    await waitFor(() => { expect(save.disabled).toBe(true) })
+
+    fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
+    await waitFor(() => { expect(save.disabled).toBe(false) })
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
+    })
+  })
+
+  it('switches each token field unit independently', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const configForms = makeConfigForms({ l1: 15, l1Unit: 'fixed' }, async () => true)
+
+    const { ctx, injected } = await setupClient(overview, toggle, configForms)
+    renderSection(ctx, injected)
+
+    const unitButton = (field: string): HTMLButtonElement =>
+      document.querySelector(`[data-acc-field="${field}"] button[aria-label="Unit"]`) as HTMLButtonElement
+    await waitFor(() => { expect(unitButton('l1').textContent).toBe('K') })
+    for (const field of ['l2', 'l3', 'target', 'minCompress', 'summaryBudgetMax', 'tailTokens']) {
+      expect(unitButton(field).textContent).toBe('%')
+    }
+
+    fireEvent.click(unitButton('l1'))
+    await waitFor(() => {
+      expect(unitButton('l1').textContent).toBe('%')
+      expect(unitButton('target').textContent).toBe('%')
+    })
+    expect(unitButton('zoneLimitRatio').textContent).toBe('%')
+    fireEvent.click(unitButton('zoneLimitRatio'))
+    await waitFor(() => {
+      expect(unitButton('zoneLimitRatio').textContent).toBe('K')
+    })
+    expect(document.querySelector('[role="tooltip"]')).toBeTruthy()
+  })
+
+  it('keeps preset controls working when the settings service is absent', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const { ctx, injected } = await setupClient(overview, toggle)
+    renderSection(ctx, injected)
+
+    expect(screen.getByText('The settings service is not available in this deployment.')).toBeTruthy()
+    await waitFor(() => { expect(screen.getByText('Standard')).toBeTruthy() })
+  })
+})

@@ -1,0 +1,153 @@
+/**
+ * ACC 的两个模型工具：`context_status` 取本轮清单，`compress_context` 提交压缩。
+ *
+ * 两个执行体从取快照到批量提交都在同一个同步段内完成，同一会话上的两次调用天然互斥，
+ * 不需要再加会话锁。
+ *
+ * @module
+ */
+
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { ToolContextUnavailableError, defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ResolvedConfig } from './config.ts'
+import { AccCompactionError } from './error.ts'
+import { currentRoute } from './measure.ts'
+import type { AccFoldState } from './rebuild.ts'
+import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, type AccSnapshot } from './runtime.ts'
+
+const STATUS_DESCRIPTION
+  = `Check the ACC context dashboard and fetch the current compression manifest (context management).
+
+Returns the prompt tier (L1/L2/L3), the compression method allowed this round (normal/strong), active-zone and projected token totals, optional breakeven turns, the standing instruction, and the current round's manifest: every compressible block as a bN short id with its token size, age in turns (Nt), and intent, largest first (blocks cut by the manifest budget are exempt this round and re-listed next round).
+
+Every call returns the latest snapshot and refreshes the round: the manifest it returns is THE compression scope — compress_context keep ids must come from the most recent context_status return, and a successful compress consumes it. Call any time; a good habit is to check after finishing a stage of work and compress what has settled.`
+
+const COMPRESS_DESCRIPTION
+  = `Compress old conversation blocks into a summary (context management).
+
+Call context_status first: its manifest lists this round's compressible blocks as bN short ids (largest first). Then call with:
+- keep: the bN short ids from that manifest that must stay in the context verbatim (recent/important ones).
+- summary: a working-state summary of every listed block NOT kept, structured in three parts:
+  1. established findings: conclusions, root causes, exact file paths/values/decisions that later work depends on;
+  2. workspace state: files changed so far, tests run and their results, environment facts;
+  3. remaining actions: what is still to be done, starting with your concrete next step.
+  Unresolved issues recorded in the summary must be consistent with the remaining actions — never state an open problem and then propose to finish (summary self-consistency).
+
+One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep. A good habit: check context_status and compress after finishing a stage of work, before the context grows large.`
+
+/** 一次工具调用所在的会话事实。 */
+interface ToolScope {
+  session: Session
+  fold: AccFoldState
+  runtime: AccRuntime
+  snapshot: AccSnapshot
+}
+
+/** 工具工厂的依赖。 */
+export interface AccToolDeps {
+  /** 已解析配置。 */
+  config: ResolvedConfig
+  /** ACC 折叠单元的读取入口。 */
+  fold: ProjectionHandle<AccFoldState>
+}
+
+/**
+ * 解析一次工具调用所在的会话，取出它的折叠状态、运行态与快照。
+ * @param exec - 工具执行上下文。
+ * @param deps - 工具依赖。
+ * @returns 会话事实。
+ * @throws `ToolContextUnavailableError` when the caller has no agent.
+ */
+function scopeOf(exec: ToolRunContext, deps: AccToolDeps): ToolScope {
+  const session = exec.agent?.session
+  /* v8 ignore next -- scoped tools resolve against an agent before the body runs; an agent-less call fails resolution */
+  if (session === undefined) {
+    throw new ToolContextUnavailableError('ACC tools require a calling agent (exec.agent was undefined)')
+  }
+  const fold = deps.fold.stateOf(session)
+  const runtime = runtimeOf(session)
+  // 工具只在一步的 tool-call 之后执行，最后一条 assistant 消息就是本步实际使用的模型。
+  const route = currentRoute(session)
+  const snapshot = takeSnapshot(session, fold, deps.config, runtime.anchor, route)
+  return { session, fold, runtime, snapshot }
+}
+
+/**
+ * 上下文未过激活线时工具返回的拒绝；两个工具各用自己的名字。
+ * @param snapshot - 本轮快照。
+ * @param tool - 被调用的工具名。
+ * @returns 拒绝错误。
+ */
+function belowActivationLine(snapshot: AccSnapshot, tool: 'context_status' | 'compress_context'): AccCompactionError {
+  return new AccCompactionError(
+    `Context total is ${snapshot.total} tokens, at or below the L1 activation line ${snapshot.params.l1}; the context is too small to compress — ${tool} returns once the total grows past L1.`,
+    'ACC_CONTEXT_TOO_SMALL',
+  )
+}
+
+/**
+ * `context_status` 的执行体。
+ * @param exec - 工具执行上下文。
+ * @param deps - 工具依赖。
+ * @returns 状态面板文本。
+ */
+function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
+  const { runtime, snapshot } = scopeOf(exec, deps)
+  if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'context_status')
+  return statusText(snapshot, runtime, runtime.forced)
+}
+
+/**
+ * `compress_context` 的执行体。
+ * @param exec - 工具执行上下文。
+ * @param deps - 工具依赖。
+ * @param args - 要保留的块短号与摘要正文。
+ * @returns 提交结果的 JSON 文本。
+ */
+function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: string[]; summary: string }): string {
+  const { session, fold, runtime, snapshot } = scopeOf(exec, deps)
+  if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
+  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced)
+}
+
+/**
+ * 构造 `context_status` 与 `compress_context`。
+ * @param deps - 工具依赖。
+ * @returns 两个工具定义。
+ */
+export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefinition] {
+  const status = defineTool({
+    name: 'context_status',
+    description: STATUS_DESCRIPTION,
+    parameters: {},
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    execute: (_args, exec) => Promise.resolve(runStatus(exec, deps)),
+  })
+  const compress = defineTool({
+    name: 'compress_context',
+    description: COMPRESS_DESCRIPTION,
+    parameters: {
+      keep: {
+        type: 'array',
+        items: { type: 'string' },
+        required: true,
+        description: 'bN short ids from the current context_status manifest to keep verbatim.',
+      },
+      summary: {
+        type: 'string',
+        required: true,
+        description: 'Summary covering every compressed block (not the kept ones).',
+      },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    execute: (args, exec) => Promise.resolve(runCompress(exec, deps, args)),
+  })
+  return [status, compress]
+}

@@ -1,0 +1,5 @@
+# Mount dsh-active-compression at the profile root. Use Settings -> Active Compression
+# to disable built-in preset compaction and /compact across presets, or restore them.
+- insert:
+    - id: active-compression
+      name: dsh-active-compression

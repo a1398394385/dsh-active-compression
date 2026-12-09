@@ -1,0 +1,188 @@
+/**
+ * ACC 压缩插件的部署配置：档位线、预算、保护区与各类比例。
+ *
+ * @module
+ */
+
+import z from '@deepseek-ai/schemastery'
+import {
+  ACC_DEFAULT_PARAMS,
+  ACC_DEFAULT_PERCENT_PARAMS,
+  tokenBudget,
+  type AccParams,
+  type TokenUnit,
+} from './plan.ts'
+
+/** Deployment configuration of the ACC compaction plugin; every field has a default. */
+export interface Config {
+  /**
+   * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
+   * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
+   */
+  thinkingMode?: 'independent' | 'with-tools'
+  /** Activation line L1: the context total at or below which the tools refuse to compress. */
+  l1?: number
+  /** Unit of l1. */
+  l1Unit?: TokenUnit
+  /** Pressure line L2; crossing it starts the milestone notices. */
+  l2?: number
+  /** Unit of l2. */
+  l2Unit?: TokenUnit
+  /** Ultimatum line L3; crossing it demands compression and starts forced rounds when a round ends without it. */
+  l3?: number
+  /** Unit of l3. */
+  l3Unit?: TokenUnit
+  /** Ceiling for the blocks a compression keeps verbatim. */
+  target?: number
+  /** Unit of target. */
+  targetUnit?: TokenUnit
+  /** Minimum fold for a compression to count as a success. */
+  minCompress?: number
+  /** Unit of minCompress. */
+  minCompressUnit?: TokenUnit
+  /** Hard ceiling of the summary budget. */
+  summaryBudgetMax?: number
+  /** Unit of summaryBudgetMax. */
+  summaryBudgetMaxUnit?: TokenUnit
+  /** Divisor applied to the folded tokens to derive the summary token budget. */
+  summaryDivisor?: number
+  /** Minimum number of recent turns the protected tail keeps. */
+  tailTurns?: number
+  /** Minimum number of recent tokens the protected tail keeps. */
+  tailTokens?: number
+  /** Unit of tailTokens. */
+  tailTokensUnit?: TokenUnit
+  /** Additional most recent genuine user inputs the protected tail keeps. */
+  tailUserMessages?: number
+  /** Milestone lines spread evenly between L2 and L3; 0 keeps that band silent. */
+  milestoneSteps?: number
+  /** Upper bound the compression zone may occupy. */
+  zoneLimitRatio?: number
+  /** Unit of zoneLimitRatio. */
+  zoneLimitUnit?: TokenUnit
+  /** Space reserved for output. */
+}
+
+const UNIT = z.union([z.const('fixed'), z.const('percent')])
+
+/**
+ * ACC 压缩配置的 schema。
+ *
+ * 每个字段都标 volatile()：@deepseek-ai/dsh-settings 只把 volatile 字段投影成配置表单，
+ * 浏览器侧因此能读到并写回本条目在 cordis.patch.yml 里的配置。volatile 字段在 Loader
+ * 归一化后是引用包装，apply 入口一次性解包（见 src/index.ts）。
+ */
+export const Config = z.object({
+  thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
+  // token 类字段不设 schema 默认值：内置值由 resolveConfig 填充。
+  l1: z.number().step(1).min(0).volatile(),
+  l1Unit: UNIT.default('percent').volatile(),
+  l2: z.number().step(1).min(0).volatile(),
+  l2Unit: UNIT.default('percent').volatile(),
+  l3: z.number().step(1).min(0).volatile(),
+  l3Unit: UNIT.default('percent').volatile(),
+  target: z.number().step(1).min(0).volatile(),
+  targetUnit: UNIT.default('percent').volatile(),
+  minCompress: z.number().step(1).min(0).volatile(),
+  minCompressUnit: UNIT.default('percent').volatile(),
+  summaryBudgetMax: z.number().step(1).min(1).volatile(),
+  summaryBudgetMaxUnit: UNIT.default('percent').volatile(),
+  summaryDivisor: z.number().step(1).min(1).default(ACC_DEFAULT_PARAMS.summaryDivisor).volatile(),
+  tailTurns: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.tailTurns).volatile(),
+  tailTokens: z.number().step(1).min(0).volatile(),
+  tailTokensUnit: UNIT.default('percent').volatile(),
+  tailUserMessages: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.tailUserMessages).volatile(),
+  milestoneSteps: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.milestoneSteps).volatile(),
+  zoneLimitRatio: z.number().min(0).default(ACC_DEFAULT_PARAMS.zoneLimitRatio).volatile(),
+  zoneLimitUnit: UNIT.default('percent').volatile(),
+})
+
+/** 校验后的配置：token 类字段按各自的单位保存，换算延后到窗口可知时。 */
+export interface ResolvedConfig {
+  readonly thinkingMode: 'independent' | 'with-tools'
+  readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
+  readonly l1Unit: TokenUnit
+  readonly l2Unit: TokenUnit
+  readonly l3Unit: TokenUnit
+  /** 保留上限的原始值。 */
+  readonly target: number
+  readonly targetUnit: TokenUnit
+  /** 最小折叠量的原始值。 */
+  readonly minCompress: number
+  readonly minCompressUnit: TokenUnit
+  /** 摘要预算上限的原始值。 */
+  readonly summaryBudgetMax: number
+  readonly summaryBudgetMaxUnit: TokenUnit
+  readonly summaryDivisor: number
+  readonly tailTurns: number
+  /** 尾部 token 下限的原始值。 */
+  readonly tailTokens: number
+  readonly tailTokensUnit: TokenUnit
+  readonly tailUserMessages: number
+  readonly milestoneSteps: number
+  readonly zoneLimitRatio: number
+  readonly zoneLimitUnit: TokenUnit
+}
+
+/** 档位判定使用的完整参数：档位参数加上 thinking 块的压缩方式。 */
+export type AccRuntimeParams = AccParams & Pick<ResolvedConfig, 'thinkingMode'>
+
+/**
+ * 合并默认值；档位顺序留给 `paramsFor` 按窗口夹紧，允许乱序输入。
+ * @param config - 部署提供的配置。
+ * @returns 不可变的已解析配置。
+ */
+export function resolveConfig(config: Config = {}): ResolvedConfig {
+  const defaults = ACC_DEFAULT_PERCENT_PARAMS
+  const lines = {
+    l1: config.l1 ?? defaults.l1,
+    l2: config.l2 ?? defaults.l2,
+    l3: config.l3 ?? defaults.l3,
+  }
+  return Object.freeze({
+    thinkingMode: config.thinkingMode ?? 'independent',
+    lines: Object.freeze(lines),
+    l1Unit: config.l1Unit ?? 'percent',
+    l2Unit: config.l2Unit ?? 'percent',
+    l3Unit: config.l3Unit ?? 'percent',
+    target: config.target ?? defaults.target,
+    targetUnit: config.targetUnit ?? 'percent',
+    minCompress: config.minCompress ?? defaults.minCompress,
+    minCompressUnit: config.minCompressUnit ?? 'percent',
+    summaryBudgetMax: config.summaryBudgetMax ?? defaults.summaryBudgetMax,
+    summaryBudgetMaxUnit: config.summaryBudgetMaxUnit ?? 'percent',
+    summaryDivisor: config.summaryDivisor ?? ACC_DEFAULT_PARAMS.summaryDivisor,
+    tailTurns: config.tailTurns ?? ACC_DEFAULT_PARAMS.tailTurns,
+    tailTokens: config.tailTokens ?? defaults.tailTokens,
+    tailTokensUnit: config.tailTokensUnit ?? 'percent',
+    tailUserMessages: config.tailUserMessages ?? ACC_DEFAULT_PARAMS.tailUserMessages,
+    milestoneSteps: config.milestoneSteps ?? ACC_DEFAULT_PARAMS.milestoneSteps,
+    zoneLimitRatio: config.zoneLimitRatio ?? defaults.zoneLimitRatio,
+    zoneLimitUnit: config.zoneLimitUnit ?? defaults.zoneLimitUnit,
+  })
+}
+
+/**
+ * 把已解析配置与当前模型的上下文窗口合成为档位判定参数。
+ * @param config - 已解析配置。
+ * @param contextWindow - 当前模型的上下文窗口；未知时传 undefined。
+ * @returns 本轮判定使用的完整参数。
+ */
+export function paramsFor(config: ResolvedConfig, contextWindow: number | undefined): AccRuntimeParams {
+  const l3 = Math.min(
+    tokenBudget(config.lines.l3, config.l3Unit, contextWindow, ACC_DEFAULT_PARAMS.l3),
+    contextWindow === undefined ? Number.POSITIVE_INFINITY : Math.floor(contextWindow * 0.8),
+  )
+  const l2 = Math.min(tokenBudget(config.lines.l2, config.l2Unit, contextWindow, ACC_DEFAULT_PARAMS.l2), l3)
+  const l1 = Math.min(tokenBudget(config.lines.l1, config.l1Unit, contextWindow, ACC_DEFAULT_PARAMS.l1), l2)
+  return {
+    ...config,
+    l1,
+    l2,
+    l3,
+    target: tokenBudget(config.target, config.targetUnit, contextWindow, ACC_DEFAULT_PARAMS.target),
+    minCompress: tokenBudget(config.minCompress, config.minCompressUnit, contextWindow, ACC_DEFAULT_PARAMS.minCompress),
+    summaryBudgetMax: tokenBudget(config.summaryBudgetMax, config.summaryBudgetMaxUnit, contextWindow, ACC_DEFAULT_PARAMS.summaryBudgetMax),
+    tailTokens: tokenBudget(config.tailTokens, config.tailTokensUnit, contextWindow, ACC_DEFAULT_PARAMS.tailTokens),
+  }
+}

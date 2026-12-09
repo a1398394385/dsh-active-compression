@@ -1,0 +1,24 @@
+# ACC 的装配形态：压缩服务留在隔离组内，关闭自动压缩的 compaction-basic 与 ACC 同组，
+# 这样 ACC 看到的 `compaction` 就是这个被关闭了自动链的实例。
+- name: '@deepseek-ai/dsh-llm'
+- name: '@deepseek-ai/dsh-session'
+- name: '@deepseek-ai/dsh-session-projection'
+- name: '@deepseek-ai/dsh-system-prompt'
+- name: '@deepseek-ai/dsh-tools'
+- name: '@deepseek-ai/dsh-tool-executor-native'
+- name: '@deepseek-ai/dsh-token-meter'
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        auto: false
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+    - id: active-compression
+      name: 'dsh-active-compression'

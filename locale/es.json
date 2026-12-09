@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compresión de contexto activa",
+    "description": "Permite al modelo plegar su historial en un resumen con herramientas propias y recibir avisos escalonados cuando el contexto se acerca a su límite."
+  }
+}

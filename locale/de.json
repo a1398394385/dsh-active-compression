@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Aktive Kontextkomprimierung",
+    "description": "Lässt das Modell seinen Verlauf mit eigenen Werkzeugen zu einer Zusammenfassung falten und meldet ihm gestufte Hinweise, wenn der Kontext an sein Limit kommt."
+  }
+}

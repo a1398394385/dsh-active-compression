@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>主动上下文压缩 · 竖屏设置页方案</title>
+<style>
+  :root {
+    --bg: #151517;
+    --bg-elev: #1c1c1e;
+    --bg-control: #232325;
+    --bg-seg: #262628;
+    --bg-seg-active: #3b3c40;
+    --line: rgba(255, 255, 255, 0.07);
+    --stroke: rgba(255, 255, 255, 0.09);
+    --text: #f9fafb;
+    --text-2: #cfd3d6;
+    --text-3: #8a8f96;
+    --accent: #4176e6;
+    --success: #4ade80;
+    --warning: #fbbf24;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    background: #0b0b0d;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    padding: 36px 0 60px;
+    color: var(--text);
+  }
+  .preview-note {
+    width: 560px;
+    font-size: 12px;
+    line-height: 18px;
+    color: #6f747b;
+    letter-spacing: 0.02em;
+  }
+  .device {
+    width: 600px;
+    padding: 20px;
+    background: var(--bg);
+    border: 1px solid var(--stroke);
+    border-radius: 18px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 2px 16px;
+  }
+  .topbar h1 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 24px;
+    letter-spacing: -0.01em;
+  }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--bg-seg); color: var(--text-2); }
+  .icon-btn svg { width: 15px; height: 15px; display: block; }
+
+  .card {
+    background: #1d1d1f;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: var(--radius);
+    padding: 16px 20px 18px;
+  }
+  .card + .card { margin-top: 14px; }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 24px;
+  }
+  .card-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+    color: var(--text);
+  }
+
+  .group + .group { margin-top: 20px; }
+  .group-title {
+    margin: 0 0 2px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--text-3);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 11px 0;
+  }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .row-label {
+    font-size: 13.5px;
+    line-height: 20px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .row-hint {
+    font-size: 11px;
+    line-height: 16px;
+    color: #64686f;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
+  }
+  .control { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  .num {
+    width: 84px;
+    height: 28px;
+    padding: 0 8px;
+    text-align: right;
+    font: inherit;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: var(--bg-control);
+    border: 1px solid var(--stroke);
+    border-radius: 8px;
+  }
+  .num:focus { outline: none; border-color: var(--accent); }
+  .num.wide { width: 148px; text-align: left; }
+  .num::placeholder { color: #5c6067; }
+  .unit {
+    width: 58px;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 16px;
+    color: #64686f;
+    text-align: left;
+  }
+  .seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    background: var(--bg-seg);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-3);
+    font: inherit;
+    font-size: 12px;
+    line-height: 20px;
+    padding: 2px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--bg-seg-active);
+    color: var(--text);
+  }
+  .inherited {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .link-btn {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 11.5px;
+    color: var(--text-3);
+    cursor: pointer;
+  }
+  .link-btn:hover { color: var(--text-2); }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .tag.neutral { color: var(--text-3); background: rgba(255, 255, 255, 0.06); }
+  .tag.success { color: var(--success); background: rgba(74, 222, 128, 0.1); }
+  .tag.warning { color: var(--warning); background: rgba(251, 191, 36, 0.1); }
+  .tag.info { color: #8faef0; background: rgba(65, 118, 230, 0.14); }
+
+  .presets { list-style: none; margin: 8px 0 0; padding: 0; }
+  .preset {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+  }
+  .preset:first-child { border-top: 0; }
+  .preset-name { font-size: 13.5px; line-height: 20px; color: var(--text-2); }
+  .preset-tags { display: inline-flex; gap: 6px; }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat b {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 24px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+  .stat span { font-size: 11.5px; line-height: 16px; color: var(--text-3); }
+
+  .history { list-style: none; margin: 6px 0 0; padding: 0; }
+  .history-item {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+  }
+  .history-item:first-child { border-top: 0; }
+  .history-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .history-time { font-size: 11.5px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; }
+  .history-session {
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .history-meta { display: flex; align-items: center; gap: 8px; }
+  .history-num { font-size: 11.5px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .history-saved { margin-left: auto; font-size: 12px; line-height: 16px; color: var(--success); font-variant-numeric: tabular-nums; }
+  .select {
+    height: 26px;
+    padding: 0 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    background: var(--bg-control);
+    border: 1px solid var(--stroke);
+    border-radius: 8px;
+  }
+</style>
+</head>
+<body>
+  <div class="preview-note">主动上下文压缩 · 设置页竖屏方案（560px 预览）</div>
+
+  <div class="device">
+    <div class="topbar">
+      <h1>主动上下文压缩</h1>
+      <button class="icon-btn" aria-label="刷新">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+          <path d="M13.5 2.5v3h-3" />
+        </svg>
+      </button>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>压缩参数</h2></div>
+
+      <div class="group" style="margin-top: 10px;">
+        <h3 class="group-title">档位与作用域</h3>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">思考块模式</span>
+            <span class="row-hint">独立折叠，或等同一消息的工具对一起折叠</span>
+          </div>
+          <div class="seg" role="group" aria-label="思考块模式">
+            <button aria-pressed="true">独立折叠</button>
+            <button aria-pressed="false">跟随工具</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">激活线（l1）</span>
+            <span class="row-hint">上下文总量不超过它时压缩工具拒绝</span>
+          </div>
+          <div class="control">
+            <input class="num" value="25" aria-label="激活线">
+            <span class="unit">%</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">加压线（l2）</span>
+            <span class="row-hint">越过它开始在 l2 与 l3 之间提示模型</span>
+          </div>
+          <div class="control">
+            <input class="num" value="50" aria-label="加压线">
+            <span class="unit">%</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">通牒线（l3）</span>
+            <span class="row-hint">越过它注入强制指令，轮末未压缩则下一轮被强制</span>
+          </div>
+          <div class="control">
+            <input class="num" value="80" aria-label="通牒线">
+            <span class="unit">%</span>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="group">
+        <h3 class="group-title">压缩预算</h3>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">原样保留上限</span>
+            <span class="row-hint">压缩后可主动保留的块上限</span>
+          </div>
+          <div class="control">
+            <input class="num" value="100" aria-label="原样保留上限">
+            <span class="unit">K tokens</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">最小折叠量</span>
+            <span class="row-hint">至少折叠这么多 token 才算一次成功压缩</span>
+          </div>
+          <div class="control">
+            <input class="num" value="150" aria-label="最小折叠量">
+            <span class="unit">K tokens</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">摘要预算上限</span>
+            <span class="row-hint">摘要 token 预算的硬上限</span>
+          </div>
+          <div class="control">
+            <input class="num" value="8" aria-label="摘要预算上限">
+            <span class="unit">K tokens</span>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="group">
+        <h3 class="group-title">尾部保护区</h3>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">尾部保留轮数</span>
+            <span class="row-hint">始终保留的最近轮数</span>
+          </div>
+          <div class="control">
+            <input class="num" value="4" aria-label="尾部保留轮数">
+            <span class="unit">轮</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">尾部保留 tokens</span>
+            <span class="row-hint">始终保留的最近 token 数</span>
+          </div>
+          <div class="control">
+            <input class="num" value="10" aria-label="尾部保留 tokens">
+            <span class="unit">K tokens</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">尾部保留用户输入</span>
+            <span class="row-hint">额外保留的最近用户输入条数，0 表示只保留轮数与 token 下限</span>
+          </div>
+          <div class="control">
+            <input class="num" value="20" aria-label="尾部保留用户输入">
+            <span class="unit">条</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3 class="group-title">强制与守卫</h3>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">里程碑数</span>
+            <span class="row-hint">l2 到 l3 之间均分的提示条数，0 让这一段静默</span>
+          </div>
+          <div class="control">
+            <input class="num" value="10" aria-label="里程碑数">
+            <span class="unit">条</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-label">压缩区占比上限</span>
+            <span class="row-hint">压缩区超过窗口占比后，下一次压缩变为强压缩</span>
+          </div>
+          <div class="control">
+            <input class="num" value="35" aria-label="压缩区占比上限">
+            <span class="unit">%</span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Preset 接管</h2>
+        <span class="tag warning">存在内置压缩</span>
+      </div>
+      <ul class="presets">
+        <li class="preset">
+          <span class="preset-name">DeepSeek 助手</span>
+          <span class="preset-tags">
+            <span class="tag info">auto: 关</span>
+            <span class="tag info">/compact 已隐藏</span>
+          </span>
+        </li>
+        <li class="preset">
+          <span class="preset-name">Claude 风格</span>
+          <span class="preset-tags">
+            <span class="tag warning">auto: 开</span>
+            <span class="tag warning">/compact 已开启</span>
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>压缩统计</h2></div>
+      <div class="stats">
+        <div class="stat"><b>12</b><span>压缩次数</span></div>
+        <div class="stat"><b>1.84M</b><span>净释放 tokens</span></div>
+        <div class="stat"><b>790</b><span>平均摘要 tokens</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>历史压缩</h2>
+        <select class="select" aria-label="按模型筛选">
+          <option>全部模型</option>
+          <option>deepseek-flash</option>
+        </select>
+      </div>
+      <ul class="history">
+        <li class="history-item">
+          <span class="history-line">
+            <span class="history-time">16:01</span>
+            <span class="history-session">ACC 插件设置页面重构</span>
+          </span>
+          <span class="history-line">
+            <span class="tag neutral">普通</span>
+            <span class="history-num">218 块 · 213.6K → 63.6K</span>
+            <span class="history-saved">−150.0K</span>
+          </span>
+        </li>
+        <li class="history-item">
+          <span class="history-line">
+            <span class="history-time">15:12</span>
+            <span class="history-session">dsh-active-compression 配置表单</span>
+          </span>
+          <span class="history-line">
+            <span class="tag warning">强重置</span>
+            <span class="history-num">96 块 · 182.4K → 71.2K</span>
+            <span class="history-saved">−111.2K</span>
+          </span>
+        </li>
+        <li class="history-item">
+          <span class="history-line">
+            <span class="history-time">14:38</span>
+            <span class="history-session">设置页字段接线</span>
+          </span>
+          <span class="history-line">
+            <span class="tag neutral">普通</span>
+            <span class="history-num">54 块 · 166.9K → 92.4K</span>
+            <span class="history-saved">−74.5K</span>
+          </span>
+        </li>
+      </ul>
+    </section>
+  </div>
+</body>
+</html>

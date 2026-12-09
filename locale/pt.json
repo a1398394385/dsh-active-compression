@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compactação de contexto ativa",
+    "description": "Permite que o modelo dobre seu próprio histórico em um resumo com ferramentas próprias e receba avisos escalonados quando o contexto se aproxima do limite."
+  }
+}

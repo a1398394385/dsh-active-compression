@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Active context compression",
+    "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes."
+  }
+}

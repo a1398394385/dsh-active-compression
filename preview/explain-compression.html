@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>一次压缩的 token 账本</title>
+<style>
+  :root {
+    --bg: #151517;
+    --panel: #1d1d1f;
+    --line: rgba(255,255,255,0.07);
+    --text: #f9fafb;
+    --text-2: #cfd3d6;
+    --text-3: #8a8f96;
+    --dim: #64686f;
+    --folded: #3a3b3e;
+    --kept: #4b5158;
+    --summary: #2f6b4f;
+    --accent: #4176e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #0b0b0d;
+    display: flex;
+    justify-content: center;
+    padding: 32px 0 48px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: var(--text);
+  }
+  .sheet {
+    width: 680px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 22px 24px 26px;
+  }
+  h1 {
+    margin: 0 0 2px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 24px;
+    letter-spacing: -0.01em;
+  }
+  .sub { margin: 0 0 22px; font-size: 12px; line-height: 18px; color: var(--text-3); }
+  .stage { margin-top: 20px; }
+  .stage + .stage { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+  .stage-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .stage-title { font-size: 12px; line-height: 18px; color: var(--text-3); }
+  .stage-total { font-size: 12px; line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .bar {
+    display: flex;
+    height: 34px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #232325;
+    border: 1px solid var(--line);
+  }
+  .seg {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    line-height: 16px;
+    color: #e6e8ea;
+    white-space: nowrap;
+  }
+  .seg.folded { background: repeating-linear-gradient(135deg, #2e2f32 0 6px, #35363a 6px 12px); color: #a6abb2; }
+  .seg.kept { background: #4b5158; }
+  .seg.summary { background: #2f6b4f; color: #d9f2e4; }
+  .seg.empty { background: transparent; }
+
+  .note {
+    display: flex;
+    gap: 12px;
+    margin-top: 22px;
+  }
+  .rule {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .rule .k {
+    display: block;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--dim);
+    margin-bottom: 4px;
+  }
+  .rule .v {
+    display: block;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .rule b { color: var(--text); font-weight: 600; }
+  .rule .tag {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: 10.5px;
+    line-height: 16px;
+    color: var(--accent);
+  }
+  .legend { display: flex; gap: 16px; margin-top: 16px; font-size: 11px; color: var(--dim); }
+  .legend span::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 6px;
+    vertical-align: 0;
+    background: var(--c);
+  }
+  .legend .l1 { --c: #3a3b3e; }
+  .legend .l2 { --c: #4b5158; }
+  .legend .l3 { --c: #2f6b4f; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <h1>一次压缩的 token 账本</h1>
+    <p class="sub">这轮会话的真实数字：压缩前 213.6K，压缩后 63.6K。</p>
+
+    <div class="stage">
+      <div class="stage-head">
+        <span class="stage-title">压缩前</span>
+        <span class="stage-total">213,622 tokens 全是逐字原文</span>
+      </div>
+      <div class="bar">
+        <div class="seg folded" style="flex: 213622;">全部历史原文</div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="stage-head">
+        <span class="stage-title">压缩时：把旧历史折成摘要，其余保持原文</span>
+      </div>
+      <div class="bar">
+        <div class="seg folded" style="flex: 150815;">折叠区 150.8K → 摘要</div>
+        <div class="seg kept" style="flex: 62807;">保留区 + 尾部 62.8K</div>
+        <div class="seg summary" style="flex: 774;">摘要 0.8K</div>
+      </div>
+      <div class="legend">
+        <span class="l1">折叠区（进摘要）</span>
+        <span class="l2">保留区 + 尾部保护区（原文）</span>
+        <span class="l3">摘要（新生成）</span>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="stage-head">
+        <span class="stage-title">压缩后</span>
+        <span class="stage-total">63,581 tokens</span>
+      </div>
+      <div class="bar">
+        <div class="seg kept" style="flex: 62807;">保留区 + 尾部 62.8K</div>
+        <div class="seg summary" style="flex: 774;">摘要 0.8K</div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="rule">
+        <span class="k">原样保留上限 target = 100K，管的是保留区</span>
+        <span class="v">保留区（keep）<b>≤ 100K</b><span class="tag">上限，不是目标</span></span>
+      </div>
+      <div class="rule">
+        <span class="k">摘要除数 summaryDivisor = 3，管的是这段</span>
+        <span class="v">摘要预算 = min(折叠量 ÷ 3, <b>8K</b>) = <b>8K</b><span class="tag">实际写了 0.8K</span></span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
