@@ -60,7 +60,13 @@ To keep `v0.3.0` focused and reliable, several research directions are intention
 
 > Compatibility: DSH `>=0.2.2-rc.4 <0.3.0`
 
-### Option 1: Install from GitHub
+### Option 1: Install from npm (recommended)
+
+```sh
+dsh plugin add dsh-active-compression
+```
+
+### Option 2: Install from GitHub
 
 ```text
 https://github.com/a1398394385/dsh-active-compression
@@ -68,7 +74,7 @@ https://github.com/a1398394385/dsh-active-compression
 
 Install and mount the plugin at your DSH profile root, then open **Settings → ACC compaction** to switch any Preset to **Use ACC** (or **Restore native** anytime) and tune thresholds or budgets.
 
-### Option 2: Let Your AI Install It for You
+### Option 3: Let Your AI Install It for You
 
 Copy and send the prompt below to your AI coding assistant (such as DSH, Claude Code, or Cursor) to handle cloning, building, mounting, and verification:
 

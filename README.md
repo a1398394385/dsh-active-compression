@@ -60,7 +60,13 @@
 
 > 适用环境：DSH `>=0.2.2-rc.4 <0.3.0`
 
-### 方式一：通过 GitHub 仓库地址安装
+### 方式一：从 npm 安装（推荐）
+
+```sh
+dsh plugin add dsh-active-compression
+```
+
+### 方式二：通过 GitHub 仓库地址安装
 
 ```text
 https://github.com/a1398394385/dsh-active-compression
@@ -68,7 +74,7 @@ https://github.com/a1398394385/dsh-active-compression
 
 将插件安装并挂载到你的 DSH Profile 根目录后，打开 **设置 → ACC 压缩**，即可按 Preset 一键切换 **交给 ACC**（或随时 **恢复原生**），并按需调整档位与预算参数。
 
-### 方式二：直接交给 AI 帮你安装
+### 方式三：直接交给 AI 帮你安装
 
 把下面这段提示词直接发给你的 AI 编程助手（如 DSH、Claude Code、Cursor 等），让它自动完成拉取、构建、挂载与校验：
 
