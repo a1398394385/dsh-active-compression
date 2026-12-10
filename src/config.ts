@@ -74,7 +74,7 @@ const UNIT = z.union([z.const('fixed'), z.const('percent')])
  */
 export const Config = z.object({
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
-  // token 类字段不设 schema 默认值：内置值由 resolveConfig 填充。
+  // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
   l1: z.number().step(1).min(0).volatile(),
   l1Unit: UNIT.default('percent').volatile(),
   l2: z.number().step(1).min(0).volatile(),
@@ -88,12 +88,12 @@ export const Config = z.object({
   summaryBudgetMax: z.number().step(1).min(1).volatile(),
   summaryBudgetMaxUnit: UNIT.default('percent').volatile(),
   summaryDivisor: z.number().step(1).min(1).default(ACC_DEFAULT_PARAMS.summaryDivisor).volatile(),
-  tailTurns: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.tailTurns).volatile(),
+  tailTurns: z.number().step(1).min(0).volatile(),
   tailTokens: z.number().step(1).min(0).volatile(),
   tailTokensUnit: UNIT.default('percent').volatile(),
-  tailUserMessages: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.tailUserMessages).volatile(),
-  milestoneSteps: z.number().step(1).min(0).default(ACC_DEFAULT_PARAMS.milestoneSteps).volatile(),
-  zoneLimitRatio: z.number().min(0).default(ACC_DEFAULT_PARAMS.zoneLimitRatio).volatile(),
+  tailUserMessages: z.number().step(1).min(0).volatile(),
+  milestoneSteps: z.number().step(1).min(0).volatile(),
+  zoneLimitRatio: z.number().min(0).volatile(),
   zoneLimitUnit: UNIT.default('percent').volatile(),
 })
 

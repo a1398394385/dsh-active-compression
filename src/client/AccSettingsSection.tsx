@@ -123,6 +123,8 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
   const unitField = def.kind === 'number' ? def.unitField : undefined
   const unit = unitField === undefined ? undefined : unitState?.text === 'fixed' ? 'fixed' : 'percent'
   const unitKey = unitField === undefined ? FIELD_UNITS[def.field] : undefined
+  // 空输入框用内置默认值作提示；带单位字段跟随当前单位。
+  const placeholder = def.kind === 'number' ? String(def.defaults[unit ?? 'percent']) : undefined
   const message = state.invalid ? t('fieldInvalid') : t(def.hintKey)
   const current = def.kind === 'choice'
     ? def.choices.find(choice => choice.value === state.text)?.value ?? def.choices[0]?.value ?? ''
@@ -172,6 +174,7 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
                 {...def.kind === 'number' ? { inputMode: 'numeric' as const } : {}}
                 {...state.invalid ? { 'aria-invalid': true } : {}}
                 aria-describedby={hintId}
+                placeholder={placeholder}
                 value={state.text}
                 disabled={disabled}
                 onChange={(event) => { actions.edit(def.field, event.target.value) }}

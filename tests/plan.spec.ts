@@ -118,7 +118,7 @@ describe('configuration', () => {
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
-  it('fills every default and exposes the thinking mode', () => {
+  it('defaults only the enum and unit fields, leaving numbers to resolveConfig', () => {
     expect(plainValues(Config({}))).toEqual({
       thinkingMode: 'independent',
       l1: undefined,
@@ -134,12 +134,12 @@ describe('configuration', () => {
       summaryBudgetMax: undefined,
       summaryBudgetMaxUnit: 'percent',
       summaryDivisor: ACC_DEFAULT_PARAMS.summaryDivisor,
-      tailTurns: ACC_DEFAULT_PARAMS.tailTurns,
+      tailTurns: undefined,
       tailTokens: undefined,
       tailTokensUnit: 'percent',
-      tailUserMessages: p.tailUserMessages,
-      milestoneSteps: p.milestoneSteps,
-      zoneLimitRatio: p.zoneLimitRatio,
+      tailUserMessages: undefined,
+      milestoneSteps: undefined,
+      zoneLimitRatio: undefined,
       zoneLimitUnit: 'percent',
     })
     const raw: Record<string, unknown> = { thinkingMode: 'with-tools', l3: 900, extra: 1 }
@@ -160,6 +160,10 @@ describe('configuration', () => {
       summaryBudgetMaxUnit: 'percent',
       tailTokens: ACC_DEFAULT_PERCENT_PARAMS.tailTokens,
       tailTokensUnit: 'percent',
+      tailTurns: ACC_DEFAULT_PARAMS.tailTurns,
+      tailUserMessages: ACC_DEFAULT_PARAMS.tailUserMessages,
+      milestoneSteps: ACC_DEFAULT_PARAMS.milestoneSteps,
+      zoneLimitRatio: ACC_DEFAULT_PERCENT_PARAMS.zoneLimitRatio,
     })
     expect(resolveConfig({ thinkingMode: 'with-tools', tailTurns: 0 })).toMatchObject({
       lines: { l1: 25, l2: 50, l3: 80 },

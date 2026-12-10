@@ -480,6 +480,33 @@ describe('active-compression client settings & stats section', () => {
     await Promise.all([rejectedLoad, disposingLate])
   })
 
+  it('shows each field built-in default as its input placeholder', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const { ctx, injected } = await setupClient(overview, toggle, makeConfigForms({}, async () => true))
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
+    const placeholderOf = (label: string): string | null =>
+      (screen.getByLabelText(label) as HTMLInputElement).getAttribute('placeholder')
+
+    expect(placeholderOf('Activation line (l1)')).toBe('25')
+    expect(placeholderOf('Pressure line (l2)')).toBe('50')
+    expect(placeholderOf('Ultimatum line (l3)')).toBe('80')
+    expect(placeholderOf('Verbatim ceiling')).toBe('10')
+    expect(placeholderOf('Minimum fold')).toBe('15')
+    expect(placeholderOf('Summary budget cap')).toBe('1')
+    expect(placeholderOf('Tail turns')).toBe('4')
+    expect(placeholderOf('Tail tokens')).toBe('1')
+    expect(placeholderOf('Tail user messages')).toBe('20')
+    expect(placeholderOf('Milestone steps')).toBe('10')
+    expect(placeholderOf('Zone limit')).toBe('35')
+
+    // 切到 K 后，提示值换成该单位的内置默认值。
+    fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
+    await waitFor(() => { expect(placeholderOf('Activation line (l1)')).toBe('200') })
+  })
+
   it('renders every compaction parameter and saves staged edits as one mutation', async () => {
     const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
     const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))

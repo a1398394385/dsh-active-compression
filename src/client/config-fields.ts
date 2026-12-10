@@ -4,6 +4,7 @@
  * @module
  */
 
+import { ACC_DEFAULT_PARAMS, ACC_DEFAULT_PERCENT_PARAMS, type AccParams, type TokenUnit } from '../plan.ts'
 import type { AccCompactionLocaleKey } from './locales.ts'
 
 /** 设置页可编辑的部署配置字段。 */
@@ -39,6 +40,18 @@ interface AccFieldBase {
 export interface AccNumberField extends AccFieldBase {
   readonly kind: 'number'
   readonly unitField?: AccConfigField
+  /** 该字段的内置默认值；单位切换为 K 时取 fixed，其余取 percent。 */
+  readonly defaults: Readonly<Record<TokenUnit, number>>
+}
+
+/**
+ * 字段的内置默认值：与 Host 端 resolveConfig 同源，避免两处各写一份而漂移。
+ * 无单位切换的字段在两种单位下同值。
+ * @param field - 参数名。
+ * @returns 两种单位下的默认值。
+ */
+function defaultsOf(field: keyof Omit<AccParams, 'zoneLimitUnit'>): Readonly<Record<TokenUnit, number>> {
+  return { percent: ACC_DEFAULT_PERCENT_PARAMS[field], fixed: ACC_DEFAULT_PARAMS[field] }
 }
 
 /** 文本输入字段。 */
@@ -78,35 +91,35 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
           { value: 'with-tools', labelKey: 'choiceThinkingWithTools' },
         ],
       },
-      { field: 'l1', kind: 'number', unitField: 'l1Unit', labelKey: 'fieldL1Label', hintKey: 'fieldL1Hint' },
-      { field: 'l2', kind: 'number', unitField: 'l2Unit', labelKey: 'fieldL2Label', hintKey: 'fieldL2Hint' },
-      { field: 'l3', kind: 'number', unitField: 'l3Unit', labelKey: 'fieldL3Label', hintKey: 'fieldL3Hint' },
+      { field: 'l1', kind: 'number', unitField: 'l1Unit', defaults: defaultsOf('l1'), labelKey: 'fieldL1Label', hintKey: 'fieldL1Hint' },
+      { field: 'l2', kind: 'number', unitField: 'l2Unit', defaults: defaultsOf('l2'), labelKey: 'fieldL2Label', hintKey: 'fieldL2Hint' },
+      { field: 'l3', kind: 'number', unitField: 'l3Unit', defaults: defaultsOf('l3'), labelKey: 'fieldL3Label', hintKey: 'fieldL3Hint' },
     ],
   },
   {
     id: 'budget',
     titleKey: 'groupBudget',
     fields: [
-      { field: 'target', kind: 'number', unitField: 'targetUnit', labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
-      { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
-      { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },
+      { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
+      { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
+      { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', defaults: defaultsOf('summaryBudgetMax'), labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },
     ],
   },
   {
     id: 'tail',
     titleKey: 'groupTail',
     fields: [
-      { field: 'tailTurns', kind: 'number', labelKey: 'fieldTailTurnsLabel', hintKey: 'fieldTailTurnsHint' },
-      { field: 'tailTokens', kind: 'number', unitField: 'tailTokensUnit', labelKey: 'fieldTailTokensLabel', hintKey: 'fieldTailTokensHint' },
-      { field: 'tailUserMessages', kind: 'number', labelKey: 'fieldTailUserMessagesLabel', hintKey: 'fieldTailUserMessagesHint' },
+      { field: 'tailTurns', kind: 'number', defaults: defaultsOf('tailTurns'), labelKey: 'fieldTailTurnsLabel', hintKey: 'fieldTailTurnsHint' },
+      { field: 'tailTokens', kind: 'number', unitField: 'tailTokensUnit', defaults: defaultsOf('tailTokens'), labelKey: 'fieldTailTokensLabel', hintKey: 'fieldTailTokensHint' },
+      { field: 'tailUserMessages', kind: 'number', defaults: defaultsOf('tailUserMessages'), labelKey: 'fieldTailUserMessagesLabel', hintKey: 'fieldTailUserMessagesHint' },
     ],
   },
   {
     id: 'guard',
     titleKey: 'groupGuard',
     fields: [
-      { field: 'milestoneSteps', kind: 'number', labelKey: 'fieldMilestoneStepsLabel', hintKey: 'fieldMilestoneStepsHint' },
-      { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
+      { field: 'milestoneSteps', kind: 'number', defaults: defaultsOf('milestoneSteps'), labelKey: 'fieldMilestoneStepsLabel', hintKey: 'fieldMilestoneStepsHint' },
+      { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', defaults: defaultsOf('zoneLimitRatio'), labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
     ],
   },
 ]

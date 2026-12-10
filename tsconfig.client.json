@@ -31,6 +31,7 @@
     "src/client",
     "src/css-modules.d.ts",
     "src/types.ts",
-    "src/summary.ts"
+    "src/summary.ts",
+    "src/plan.ts"
   ]
 }
