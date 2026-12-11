@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 **Let long-horizon agents decide *when* to compact, *what* to keep verbatim, and *what* to fold — a model-driven active context compression plugin for DSH (DeepSeek Harness).**
 
-> ▶ **45s Promo Video**: [Watch `assets/promo.mp4`](assets/promo.mp4) (1080p30 · with audio & mechanism walkthrough)
+https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 
 ## What We Built
 

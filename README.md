@@ -6,7 +6,7 @@
 
 **让长程智能体自己决定“何时压缩、保留什么、折叠什么”——面向 DSH（DeepSeek Harness）的模型驱动上下文主动压缩插件。**
 
-> ▶ **45 秒宣传视频**：[观看 `assets/promo.mp4`](assets/promo.mp4)（1080p30 · 含配乐与机制演示）
+https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 
 ## 我们做了什么
 
