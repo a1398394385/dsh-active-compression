@@ -11,7 +11,7 @@
 import { z } from 'zod'
 import type { AssistantMessage, Message } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent, type SessionEventType } from '@deepseek-ai/dsh-session'
-import type { SessionMessageProjection, SessionMessageProjectionContext } from '@deepseek-ai/dsh-session/surface'
+import type { SessionMessageProjection, SessionMessageProjectionContext } from '@deepseek-ai/dsh-session'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 
 /** The part of a surface node one logical block occupies. */

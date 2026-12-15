@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { pluginRecordOf, type Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { z } from 'zod'
 import { paramsFor, resolveConfig, type Config, type ResolvedConfig } from '../src/config.ts'
 import { AccCompactionError } from '../src/error.ts'
@@ -129,12 +130,10 @@ describe('runtimeOf', () => {
       forced: false,
       failures: 0,
       fallback: false,
-      fallbackFailures: 0,
       overflowed: false,
       lastStatusTokens: null,
       hintCount: 0,
       compressedThisStep: false,
-      disabled: false,
       reported: false,
     })
   })
@@ -341,7 +340,7 @@ describe('compressContext', () => {
     statusText(snapshot, runtime, true)
     runtime.hintCount = 2
     const before = session.snapshotEvents().length
-    Object.assign(runtime, { forced: true, failures: 2, ultimatumShown: true, fallbackFailures: 1, overflowed: true })
+    Object.assign(runtime, { forced: true, failures: 2, ultimatumShown: true, overflowed: true })
     const text = run(current, ['b1'], 'folded state', true)
     const result = compressResult.parse(JSON.parse(text))
     expect(result).toMatchObject({
@@ -370,7 +369,6 @@ describe('compressContext', () => {
       hintCount: 0,
       compressedThisStep: true,
       failures: 0,
-      fallbackFailures: 0,
       fallback: false,
       overflowed: false,
       forced: false,

@@ -15,7 +15,9 @@ import {
   createToolResultMessage,
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionEvent, type SessionHeader, type SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { checkSessionLog, type SessionEvent, type SessionHeader, type SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { MockAdapter } from './mock-adapter.ts'
 import { pricing } from '../src/measure.ts'
@@ -24,6 +26,10 @@ import { accFoldProjectionDefinition, type AccFoldState } from '../src/rebuild.t
 import { buildView, type AccView } from '../src/blocks.ts'
 import { paramsFor, resolveConfig, type Config } from '../src/config.ts'
 import * as acc from '../src/index.ts'
+
+// 0.3.0 的 Session 必须绑定 SessionData；requestContext 等内核状态由 Store 在该服务上注册。
+const sessionDataContext = new Context()
+await mountAgentLoopTestDependencies(sessionDataContext)
 
 export const PROVIDER = 'acc-test'
 export const MODEL = 'acc-mock'
@@ -38,8 +44,8 @@ export interface TurnSpec {
   prompt?: string
   reasoning?: string
   text?: string
-  /** 工具调用：名称与结果文本。 */
-  tools?: ReadonlyArray<readonly [name: string, result: string]>
+  /** 工具调用：名称、结果文本与可选参数 JSON。 */
+  tools?: ReadonlyArray<readonly [name: string, result: string, args?: string]>
   /** assistant 消息实报的 prompt token。 */
   usage?: number
 }
@@ -59,7 +65,18 @@ export interface TurnSeqs {
  * @returns 会话。
  */
 export function createSession(id = 'acc', seed?: readonly SessionEvent[], header?: SessionHeader): Session {
-  return Session.create(brandString<SessionId>(id), seed, header, undefined, [accCompressProjection])
+  const sessionId = brandString<SessionId>(id)
+  const log = checkSessionLog(sessionId, header, seed, undefined, 'snapshot')
+  const data = new ArraySessionData(log, sessionDataContext.sessionData)
+  return Session.fromData(data, { mode: 'create', projections: [accCompressProjection] })
+}
+
+/** 建一个不挂 ACC 消息投影的独立会话。 */
+export function createBareSession(id: string, seed?: readonly SessionEvent[], header?: SessionHeader): Session {
+  const sessionId = brandString<SessionId>(id)
+  const log = checkSessionLog(sessionId, header, seed, undefined, 'snapshot')
+  const data = new ArraySessionData(log, sessionDataContext.sessionData)
+  return Session.fromData(data, { mode: 'create' })
 }
 
 /**
@@ -105,11 +122,11 @@ export function writeTurn(session: Session, turn: number, spec: TurnSpec = {}): 
     seqs.user = session.append('user/message', userMessage(spec.prompt), { surfaceOp: 'append' }).seq
   }
   session.append('step/start', { turn, step: 1 })
-  const calls = (spec.tools ?? []).map(([name], index) => ({
+  const calls = (spec.tools ?? []).map(([name, , args], index) => ({
     type: 'tool-call' as const,
     id: brandString<ToolCallId>(`call-${turn}-${index}`),
     name,
-    arguments: '{}',
+    arguments: args ?? '{}',
   }))
   const content: ContentBlock[] = [
     ...(spec.reasoning === undefined ? [] : [{ type: 'reasoning' as const, text: spec.reasoning }]),
@@ -125,10 +142,10 @@ export function writeTurn(session: Session, turn: number, spec: TurnSpec = {}): 
       message: createAssistantMessage({ content, source: ROUTE }),
     }, { surfaceOp: 'append' }).seq
   }
-  for (const [index, [name, result]] of (spec.tools ?? []).entries()) {
+  for (const [index, [name, result, args]] of (spec.tools ?? []).entries()) {
     const id = calls[index]?.id
     if (id === undefined) continue
-    session.append('tool/call', { turn, step: 1, callId: id, name, arguments: '{}' })
+    session.append('tool/call', { turn, step: 1, callId: id, name, arguments: args ?? '{}' })
     seqs.results.push(session.append('tool/result', {
       turn,
       step: 1,

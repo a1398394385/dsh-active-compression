@@ -13,9 +13,9 @@ import {
   Tag,
   type SettingsFieldState,
   type SettingsFormActions,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { summarizeAccRows } from '../summary.ts'
 import type { AccOverviewSnapshot } from '../types.ts'
 import { ACC_CONFIG_GROUPS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'

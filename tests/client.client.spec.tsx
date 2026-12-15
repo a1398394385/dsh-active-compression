@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { allowAllAccess, contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
+import { allowAllAccess, contextMenuHook } from './client-test-runtime-stub.ts'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { RemoteError, type RemoteResult, type TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -14,7 +14,6 @@ import {
 } from '../src/client/index.ts'
 import type { AccOverviewSnapshot } from '../src/types.ts'
 
-const contribution: TypertRemoteContribution = { package: 'dsh-active-compression', descriptors: [] }
 
 function assertInjected(value: Record<string, unknown>): asserts value is Record<string, unknown> & AccSettingsInjected {
   assert(typeof value.load === 'function')
@@ -166,7 +165,7 @@ async function setupClient(
     constructor() { super(ctx, 'remote') }
     $on() { return () => {} }
     async $mount(value: TypertRemoteContribution) {
-      expect(value).toBe(contribution)
+      expect([...value.descriptors].length).toBeGreaterThan(0)
       return unmountRemote
     }
   }
@@ -188,8 +187,8 @@ async function setupClient(
 
   const fiber = ctx.plugin({
     inject: ['remote', 'slots', 'locale'],
-    apply: (child: Context) => apply(child, contribution),
-  })
+    apply,
+  }, {})
   await waitFor(() => {
     expect(ctx.slots.entries('settings.section')).toHaveLength(1)
   })
@@ -203,6 +202,8 @@ async function setupClient(
 }
 
 function renderSection(ctx: Context, injected: AccSettingsInjected) {
+  // cordis 4.2 在 dispose 后会撤下 provide 的服务，而本用例在 dispose 后仍渲染同一棵树。
+  const t = ctx.locale.bind(NS)
   const ReactWrapper = () => {
     const [, setTick] = useState(0)
     useEffect(() => {
@@ -215,7 +216,7 @@ function renderSection(ctx: Context, injected: AccSettingsInjected) {
     }, [])
     const props: AccSettingsSectionProps = {
       close: () => {},
-      t: ctx.locale.bind(NS),
+      t,
       usePanelInfo: unusedHook,
       useSessions: unusedHook,
       useSessionStatus: unusedHook,
@@ -446,7 +447,7 @@ describe('active-compression client settings & stats section', () => {
     badCtx.provide('remote.activeCompression', { overview, setPresetsAccEnabled: toggle } as never)
     badCtx.provide('locale', { register: () => { throw new Error('locale boom') } } as never)
     await badCtx.plugin(SlotRegistry)
-    await expect(apply(badCtx, contribution)).rejects.toThrow('locale boom')
+    await expect(apply(badCtx)).rejects.toThrow('locale boom')
     expect(badUnmount).toHaveBeenCalledTimes(1)
 
     // Disposing during a rejected in-flight call also exits cleanly.
@@ -467,7 +468,7 @@ describe('active-compression client settings & stats section', () => {
     lateErrCtx.slots.register({ name: 'root', children: { 'settings.section': { kind: 'list', scope: 'root' } } } as never, () => null)
     const lateFiber = lateErrCtx.plugin({
       inject: ['remote', 'slots', 'locale'],
-      apply: (child: Context) => apply(child, contribution),
+      apply,
     })
     await waitFor(() => { expect(lateErrCtx.slots.entries('settings.section')).toHaveLength(1) })
     const lateEntry = lateErrCtx.slots.entries('settings.section')[0]!

@@ -8,9 +8,9 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import remote from 'dsh-active-compression/remote'
 import type { AccOverviewSnapshot } from '../types.ts'
 import { AccSettingsSection, type AccOverviewState, type AccSettingsInjected } from './AccSettingsSection.tsx'
@@ -22,7 +22,7 @@ import { dictionaries, NS, type AccCompactionLocaleKey } from './locales.ts'
 export { dictionaries, NS, type AccCompactionLocaleKey } from './locales.ts'
 export { AccSettingsSection, type AccOverviewState, type AccSettingsInjected, type AccSettingsSectionProps } from './AccSettingsSection.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     activeCompression: AccCompactionLocaleKey
   }
@@ -34,12 +34,10 @@ export const inject = ['remote', 'slots', 'locale']
 /**
  * 挂载 ACC 统计与设置页面。
  * @param ctx - 浏览器端 Cordis 上下文。
- * @param contribution - 可选覆盖 Remote 定义（默认使用代码生成产物）。
  * @returns 清理函数：卸载 UI 分区与 Remote 定义。
  */
 export async function apply(
   ctx: Context,
-  contribution: TypertRemoteContribution = remote,
 ): Promise<() => Promise<void>> {
   const lifetime = new AbortController()
   let activeRequest: Promise<void> | undefined
@@ -53,7 +51,7 @@ export async function apply(
     await activeRequest
   }, 'active-compression: client lifetime')
 
-  const unmountRemote = await ctx.remote.$mount(contribution)
+  const unmountRemote = await ctx.remote.$mount(remote)
   const ui = ctx.inject(['remote.activeCompression', 'slots', 'locale'], (child) => {
     child.effect(() => child.locale.register(NS, dictionaries), 'active-compression: locale')
     const store = createSnapshotStore<AccOverviewState>({

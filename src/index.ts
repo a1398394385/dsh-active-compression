@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, resolveConfig } from './config.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf } from './measure.ts'
@@ -21,7 +22,6 @@ import { accCompressProjection } from './projection.ts'
 import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
 import {
-  ACC_MAX_FALLBACK_FAILURES,
   ACC_MAX_FORCED_FAILURES,
   decideNotices,
   runtimeOf,
@@ -31,7 +31,7 @@ import {
 import { createAccTools } from './tools.ts'
 
 export const name = 'active-compression'
-export const inject = ['sessions', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
+export const inject = ['sessions', 'agents', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
 
 export { AccCompactionError, type AccErrorCode } from './error.ts'
 export { AccCompactionRemote } from './remote.ts'
@@ -70,7 +70,7 @@ function isAccEligible(ctx: Context, agent: Agent): boolean {
 }
 
 /**
- * 写坏或停用只报一次错，避免每个请求重复刷日志。
+ * 写坏的会话只报一次错，避免每个请求重复刷日志。
  * @param ctx - 插件上下文。
  * @param runtime - 会话运行态。
  * @param reason - 停用原因。
@@ -113,14 +113,28 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const fold = await ctx.sessionProjections.register(accFoldProjectionDefinition)
   ctx.inject(['typert'], (child) => { child.plugin(AccCompactionRemote) })
 
-  /** 会话的 ACC 是否已停用：写坏了压缩写入组，或后备压缩连续失败。 */
+  /** 会话的 ACC 是否已停用：压缩写入组写坏了。 */
   function isDisabled(session: Session): boolean {
-    if (runtimeOf(session).disabled) return true
     return fold.stateOf(session).broken
   }
-  for (const tool of createAccTools({ config: resolved, fold })) {
-    ctx.tools.register(tool, { when: ({ agent }) => isAccEligible(ctx, agent) && !isDisabled(agent.session) })
+  const accTools = createAccTools({ config: resolved, fold })
+  const agentTools = new AgentToolRegistry()
+  for (const tool of accTools) agentTools.register(tool)
+  ctx.tools.include(agentTools)
+  const accToolNames = accTools.map(tool => tool.name)
+
+  /** 按当前资格把两个 ACC 工具从该 Agent 的工具集里加上或撤下。 */
+  function syncAgentTools(agent: Agent): void {
+    agentTools.set(agent, isAccEligible(ctx, agent) && !isDisabled(agent.session) ? accToolNames : [])
   }
+  const syncAllAgentTools = (): void => {
+    for (const agent of ctx.agents.list()) syncAgentTools(agent)
+  }
+  syncAllAgentTools()
+  ctx.on('agent/created', ({ agent }) => { syncAgentTools(agent) })
+  ctx.on('tools/change', syncAllAgentTools)
+  // /compact 的注册与卸载只发布 commands/change，错过它会让工具停留在旧资格上。
+  ctx.on('commands/change', syncAllAgentTools)
 
   // 强制轮只放行 compress_context；guard 在审批之后检查，人工批准绕不过。
   ctx.tools.guard((exec) => {
@@ -136,6 +150,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
 
   ctx.on('session/event', (session, event) => {
+    const agent = ctx.agents.get(session.header.id)
+    if (agent !== undefined) syncAgentTools(agent)
     if (!ownsSession(session)) return
     if (event.type === 'assistant/message') runtimeOf(session).anchor = anchorOf(event, session)
   })
@@ -168,21 +184,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       if (result === null) return
       runtime.fallback = false
       runtime.failures = 0
-      runtime.fallbackFailures = 0
       runtime.overflowed = false
       runtime.forced = false
       runtime.ultimatumShown = false
     } catch (error: unknown) {
       if (signal.aborted) return
-      runtime.fallbackFailures += 1
       /* v8 ignore next -- unreachable String() arm: compaction throws Error instances */
       const detail = error instanceof Error ? error.message : String(error)
-      ctx.logger.error(`active-compression: native fallback failed for session ${session.header.id}: ${detail}`)
-      if (runtime.fallbackFailures >= ACC_MAX_FALLBACK_FAILURES) {
-        runtime.fallback = false
-        runtime.disabled = true
-        reportDisabled(ctx, runtime, `session ${session.header.id}: native fallback failed ${runtime.fallbackFailures} times; ACC is disabled for it`)
-      }
+      // 与底座一致：一次失败只是本步没压成，下一步继续试；只有写坏的会话才停用 ACC。
+      ctx.logger.warn(`active-compression: native fallback failed for session ${session.header.id}: ${detail}; staying in fallback`)
     }
   }
 
@@ -197,7 +207,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       reportDisabled(ctx, runtime, `session ${session.header.id} has an incomplete compression write group; ACC tools and hints are disabled for it`)
       return decision
     }
-    if (runtime.disabled) return decision
 
     // fallback 期间暂停 ACC 提示，由原生压缩在每个 step 前判断是否该压。
     if (runtime.fallback) {

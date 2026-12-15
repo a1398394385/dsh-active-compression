@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createDeveloperMessage, createSystemMessage, createUserMessage, type DeveloperMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, appendPluginRecord, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
 import { accFoldProjectionDefinition, type AccFoldState } from '../src/rebuild.ts'
 import { createSession, foldOf, must, userMessage, writeSystem, writeTurn } from './support.ts'

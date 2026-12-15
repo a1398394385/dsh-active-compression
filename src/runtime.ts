@@ -7,7 +7,8 @@
  * @module
  */
 
-import { appendPluginRecord, type Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from './projection.ts'
 import { buildView, renderManifest, type AccBlock, type AccManifest, type AccView } from './blocks.ts'
 import { paramsFor, type AccRuntimeParams, type ResolvedConfig } from './config.ts'
@@ -28,9 +29,6 @@ import { blockId, planWrites } from './surface-writes.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
-
-/** 后备压缩连续失败多少次后停用本会话的 ACC。 */
-export const ACC_MAX_FALLBACK_FAILURES = 3
 
 /** 当轮清单：`context_status` 最近一次返回的候选块。 */
 export interface AccManifestState {
@@ -56,8 +54,6 @@ export interface AccRuntime {
   failures: number
   /** 是否已把压缩交给后备。 */
   fallback: boolean
-  /** 后备压缩的连续失败次数。 */
-  fallbackFailures: number
   /** 自进入后备以来是否发生过真实的上下文溢出。 */
   overflowed: boolean
   /** 最近一次 `context_status` 返回文本的估算 token；尚无调用时为 `null`。 */
@@ -66,9 +62,7 @@ export interface AccRuntime {
   hintCount: number
   /** 当前 step 是否已有一次成功压缩。 */
   compressedThisStep: boolean
-  /** 后备连续失败后本会话的 ACC 是否已完全停用。 */
-  disabled: boolean
-  /** 写坏与停用是否已报过错，避免每次请求重复报错。 */
+  /** 写坏是否已报过错，避免每次请求重复报错。 */
   reported: boolean
 }
 
@@ -106,13 +100,11 @@ export function runtimeOf(session: Session): AccRuntime {
       forced: false,
       failures: 0,
       fallback: false,
-      fallbackFailures: 0,
       overflowed: false,
       lastStatusTokens: null,
       hintCount: 0,
       compressedThisStep: false,
       reported: false,
-      disabled: false,
     }
     runtimes.set(session, runtime)
   }
@@ -323,7 +315,6 @@ export function compressContext(
   if (countedAsSuccess) {
     runtime.compressedThisStep = true
     runtime.failures = 0
-    runtime.fallbackFailures = 0
     runtime.fallback = false
     runtime.overflowed = false
     runtime.forced = false

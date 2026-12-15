@@ -8,7 +8,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { pluginRecordOf, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import {
   ACC_COMPRESS_RECORD_TYPE,
   accCompressDataSchema,

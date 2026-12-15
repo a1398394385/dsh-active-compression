@@ -133,7 +133,7 @@ export function buildView(
         number: node.base,
         tokens: pricing.message(message) + (call === undefined ? 0 : pricing.message(call.entry, [call.block])),
         age: 0,
-        intent: clip(call === undefined ? messageContentText(message) : `${call.block.name}: ${call.block.arguments}`),
+        intent: clip(call === undefined ? messageContentText(message) : toolIntent(call.block)),
         callId: message.toolCallId,
       }
       entry.blocks.push(tool)
@@ -171,6 +171,34 @@ export function buildView(
     zoneTokens: entries.reduce((sum, entry) => sum + (entry.summary ? entry.tokens : 0), 0),
     lastSummary: zoneEdge === -1 ? undefined : entries[zoneEdge],
   }
+}
+
+/**
+ * 工具块的一行意图：模型在参数里写的 `description` 优先，缺失时退回工具名加原始参数。
+ * @param call - assistant 消息里的工具调用。
+ * @returns 未截断的意图文本。
+ */
+function toolIntent(call: ToolCallBlock): string {
+  const description = descriptionOf(call.arguments)
+  return description === undefined ? `${call.name}: ${call.arguments}` : `${call.name}: ${description}`
+}
+
+/**
+ * 参数 JSON 里的 `description`。历史参数是模型写的外部输入，不是合法 JSON、不是对象，
+ * 或该字段不是非空字符串时返回 undefined，让调用方退回原始参数。
+ * @param argumentsText - 工具调用的原始参数文本。
+ * @returns 模型写的意图描述，或 undefined。
+ */
+function descriptionOf(argumentsText: string): string | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(argumentsText)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const description = (parsed as { description?: unknown }).description
+  return typeof description === 'string' && description.trim() !== '' ? description : undefined
 }
 
 /** 取一条消息的全部文本；图片等非文本块没有可预览的文字。 */

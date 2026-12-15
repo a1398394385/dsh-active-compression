@@ -11,11 +11,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import Loader, { Group } from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
@@ -35,11 +37,13 @@ afterEach(async () => {
 /** 夹具点名不到的模块不让加载：夹具必须点名它在 devDependencies 里有的包。 */
 const modules = new Map<string, unknown>([
   ['@deepseek-ai/dsh-llm', LlmRuntime],
-  ['@deepseek-ai/dsh-session', SessionStore],
+  ['@deepseek-ai/dsh-session-store', SessionStore],
+  ['@deepseek-ai/dsh-session-data-persisted', PersistedSessionDataService],
+  ['@deepseek-ai/dsh-agent', AgentRegistry],
   ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
   ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
   ['@deepseek-ai/dsh-tools', ToolRuntime],
-  ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+  ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
   ['@deepseek-ai/dsh-token-meter', TokenMeter],
   ['@deepseek-ai/dsh-compaction-basic', BasicCompactionEngine],
   ['@deepseek-ai/dsh-compaction-tool-result-pruner', ToolResultPruner],

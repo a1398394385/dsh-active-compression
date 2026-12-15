@@ -10,7 +10,8 @@
  */
 
 import { z } from 'zod'
-import { SessionSeq, isSurfaceEvent, pluginRecordOf, type SurfaceEvent, type SurfaceOp } from '@deepseek-ai/dsh-session'
+import { SessionSeq, isSurfaceEvent, type SurfaceEvent, type SurfaceOp } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema } from './projection.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { assertNever } from '@deepseek-ai/dsh-util-values'

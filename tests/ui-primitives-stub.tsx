@@ -304,6 +304,37 @@ export function MarkdownText({ text, variant }: { text: string; variant?: string
   return <div data-markdown={variant ?? 'body'}>{text}</div>
 }
 
+export interface MenuItem {
+  id: string
+  label: string
+}
+
+export function Menu({ open, items, selectedId, onSelect, anchor }: {
+  open: boolean
+  onClose?: () => void
+  items: readonly MenuItem[]
+  selectedId?: string
+  onSelect?: (id: string) => void
+  align?: string
+  portal?: boolean
+  anchor?: ReactNode
+}) {
+  return (
+    <div>
+      {anchor}
+      {open && items.map(item => (
+        <button key={item.id} type="button" aria-selected={item.id === selectedId} onClick={() => onSelect?.(item.id)}>
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function IconChevronDownOutlineRegular() {
+  return <span aria-hidden>⌄</span>
+}
+
 export function IconChevronRightOutlineRegular() {
   return <span aria-hidden>›</span>
 }

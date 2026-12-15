@@ -13,7 +13,7 @@ import {
   type SettingsFormActions,
   type SettingsFormScope,
   type SettingsFormShell,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ACC_CONFIG_FIELDS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
 
 /** 配置区渲染所需的全部状态。 */

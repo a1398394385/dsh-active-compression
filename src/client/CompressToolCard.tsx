@@ -9,8 +9,8 @@ import {
   IconChevronRightOutlineRegular,
   MarkdownText,
   TextShimmer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { NS } from './locales.ts'
 import { formatCompactTokens } from './token-format.ts'

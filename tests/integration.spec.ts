@@ -10,7 +10,8 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { appendPluginRecord, pluginRecordOf, type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { resolveConfig, type Config } from '../src/config.ts'
@@ -383,11 +384,10 @@ describe('escalation', () => {
     const hints = hintsOf(agent.session).length
     await h.say(agent, 'still small')
     expect(runtimeOf(agent.session).fallback).toBe(true)
-    expect(runtimeOf(agent.session).fallbackFailures).toBe(0)
     expect(hintsOf(agent.session)).toHaveLength(hints)
   })
 
-  it('disables ACC for the session after three failed fallbacks', async () => {
+  it('keeps ACC armed while native fallback keeps failing', async () => {
     const seen: GenerateOptions[] = []
     // 对话请求照常回答；后备压缩的摘要请求一律失败。按用途而不是按位置选脚本，两种请求的交错顺序不影响断言。
     const script = (options: GenerateOptions): StreamChunk[] => {
@@ -399,24 +399,22 @@ describe('escalation', () => {
       config: ESCALATE,
       compaction: { thresholdRatio: 0.2, headroomTokens: 1 },
     })
-    const error = vi.spyOn(h.ctx.logger, 'error')
-    const ownErrors = (): string[] => error.mock.calls.map(call => String(call[0])).filter(text => text.includes('active-compression:'))
+    const warn = vi.spyOn(h.ctx.logger, 'warn')
+    const fallbackWarnings = (): string[] => warn.mock.calls
+      .map(call => String(call[0]))
+      .filter(text => text.includes('active-compression: native fallback failed'))
     const agent = await h.agent('fallback-fail')
     await h.say(agent, bulk('PROMPT_A ', 4_000))
     for (const prompt of ['two', 'three', 'four', 'five', 'six']) await h.say(agent, prompt)
     expect(runtimeOf(agent.session).fallback).toBe(true)
 
-    // 每次空闲重试失败都报一次，第三次同时上报停用。一次对话可能赶上两次重试，所以按停用状态而不是轮数等待。
-    for (let round = 0; round < 5 && !runtimeOf(agent.session).disabled; round++) await h.say(agent, `retry ${round}`)
-    expect(runtimeOf(agent.session).disabled).toBe(true)
-    expect(ownErrors()).toHaveLength(4)
-    expect(ownErrors().at(-1)).toContain('native fallback failed 3 times')
+    // 与底座一致：失败没有次数上限，下一步继续重试，ACC 的工具始终可用。
+    for (let round = 0; round < 8 && fallbackWarnings().length < 4; round++) await h.say(agent, `retry ${round}`)
+    expect(fallbackWarnings().length).toBeGreaterThanOrEqual(4)
+    expect(runtimeOf(agent.session).fallback).toBe(true)
+    expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+    // fallback 期间不注入 ACC 提示：压缩权已经交给底座。
     expect(hintsOf(agent.session).filter(text => text.startsWith('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
-    // 停用后下一个请求不再携带两个工具，也不再注入提示或产生新的上报。
-    await h.say(agent, 'after')
-    expect(toolsOf(seen.at(-1))).toEqual([])
-    expect(hintsOf(agent.session).filter(text => text.startsWith('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
-    expect(ownErrors()).toHaveLength(4)
   })
 
   it('hands over to native compaction on the next step after a provider overflow without injecting hints', async () => {
@@ -582,6 +580,55 @@ describe('invariants', () => {
     expect(toolsOf(seen[0])).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
   })
 
+  it('re-evaluates the ACC tool set when tools/change fires', async () => {
+    const seen: GenerateOptions[] = []
+    let compactVisible = false
+    const h = await mountAcc([recorder(seen), recorder(seen), recorder(seen)], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        ctx.provide('commands', { find: () => (compactVisible ? {} : undefined) } as never)
+      },
+    })
+    const agent = await h.agent('tools-change')
+    await h.say(agent, 'hello')
+    expect(toolsOf(seen[0])).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+
+    compactVisible = true
+    h.ctx.emit('tools/change')
+    await h.say(agent, 'again')
+    expect(toolsOf(seen[1])).not.toContain('context_status')
+
+    compactVisible = false
+    h.ctx.emit('tools/change')
+    await h.say(agent, 'again')
+    expect(toolsOf(seen[2])).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+  })
+
+  it('re-evaluates the ACC tool set immediately when /compact is registered and removed', async () => {
+    const h = await mountAcc([], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        await ctx.plugin(CommandRuntime)
+      },
+    })
+    const agent = await h.agent('commands-change')
+    const visibleTools = (): string[] => h.ctx.tools.getAll(agent).map(tool => tool.name)
+    expect(visibleTools()).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+
+    const unregister = h.ctx.commands.register({
+      name: 'compact',
+      description: 'Manual compaction',
+      handler: () => ({ kind: 'success' }),
+    })
+    expect(h.ctx.commands.find(agent, 'compact')).toBeDefined()
+    expect(visibleTools()).not.toContain('context_status')
+    expect(visibleTools()).not.toContain('compress_context')
+
+    unregister()
+    expect(h.ctx.commands.find(agent, 'compact')).toBeUndefined()
+    expect(visibleTools()).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+  })
+
   it('keeps subagents off the ACC surface', async () => {
     const seen: GenerateOptions[] = []
     const h = await mountAcc([toolReply('c1', 'echo', { text: 'ping' }), recorder(seen), recorder(seen)], {
@@ -646,7 +693,6 @@ describe('invariants', () => {
     await vi.waitFor(() => {
       expect(agent.session.deriveMessages().some(message => message.source.kind === 'compact-checkpoint')).toBe(true)
     })
-    expect(runtimeOf(agent.session).disabled).toBe(false)
   })
 
   it('activates when /compact is hidden and stands down when /compact is present', async () => {

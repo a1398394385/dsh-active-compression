@@ -2,16 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createAssistantMessage, createUserMessage, type ContentBlock, type Message, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import {
-  Session,
   SessionLogOffset,
   SessionSeq,
-  appendPluginRecord,
   type SessionEvent,
   type SessionMessageProjectionContext,
 } from '@deepseek-ai/dsh-session'
+import { Session, appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import type { AccCompressData, AccRewrite } from '../src/projection.ts'
 import { ACC_COMPRESS_RECORD_TYPE, accCompressProjection, projectAccCompress } from '../src/projection.ts'
-import { createSession, must, writeSystem, writeTurn } from './support.ts'
+import { createBareSession, createSession, must, writeSystem, writeTurn } from './support.ts'
 
 function data(rewrites: AccRewrite[], rest: Partial<AccCompressData> = {}): AccCompressData {
   return {
@@ -231,7 +230,7 @@ describe('plugin:active-compression/compress message projection', () => {
     const events = session.snapshotEvents()
     const rebuilt = createSession('mixed', events, session.header)
     expect(rebuilt.deriveMessages()).toEqual(session.deriveMessages())
-    const withoutProjection = Session.create(session.header.id, events, session.header)
+    const withoutProjection = createBareSession(session.header.id, events, session.header)
     expect(withoutProjection.deriveMessages().find(message => message.role === 'assistant')?.content.map(block => block.type))
       .toEqual(['reasoning', 'text', 'tool-call'])
   })

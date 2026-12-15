@@ -53,14 +53,14 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 
 ### 当前边界与演进方向
 
-为了保持插件轻量、稳定，我们在当前版本（`v0.3.0`）有意把以下方向留在包外，作为后续演进空间：
+为了保持插件轻量、稳定，我们在当前版本（`v0.4.0`）有意把以下方向留在包外，作为后续演进空间：
 
 - **仅覆盖主会话**：子代理会话本身已具备天然的分支隔离能力，不接入 ACC，交由宿主原有机制管理。
 - **不做权重微调与外部无损召回**：ACON 式的离线摘要指南优化、ACM 式的外部存储与 `query_memory` 召回，以及 CompAct-Bench 式的 25% / 50% / 75% 断点续跑回归评测，均列为后续探索方向。
 
 ## 安装方式
 
-> 适用环境：DSH `>=0.2.2-rc.4 <0.3.0`
+> 适用环境：DSH `>=0.3.0-rc.2 <0.4.0`
 
 ### 方式一：从 npm 安装（推荐）
 
@@ -84,7 +84,7 @@ https://github.com/a1398394385/dsh-active-compression
 请帮我在当前的 DSH（DeepSeek Harness）环境中安装并启用 dsh-active-compression 插件：
 
 1. 从 GitHub 仓库获取插件：[https://github.com/a1398394385/dsh-active-compression](https://github.com/a1398394385/dsh-active-compression)
-2. 检查当前 DSH 版本是否满足 >=0.2.2-rc.4 <0.3.0，按项目配置安装依赖并在需要时执行构建（pnpm install && pnpm run build）。
+2. 检查当前 DSH 版本是否满足 >=0.3.0-rc.2 <0.4.0，按项目配置安装依赖并在需要时执行构建（pnpm install && pnpm run build）。
 3. 将 dsh-active-compression 挂载到我的 DSH Profile 根目录，同时保留 @deepseek-ai/dsh-compaction-basic 作为原生兜底引擎。
 4. 告诉我如何在「设置 → ACC 压缩」中将目标 Preset 切换为 ACC 接管（或在征得我确认后，直接将目标 Preset 的 compaction-basic 设为 auto: false 并禁用 dsh-command-compact）。
 5. 验证插件能够正常加载、无报错，并汇总改动的文件路径。

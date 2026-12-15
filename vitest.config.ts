@@ -52,12 +52,8 @@ export default defineConfig({
               replacement: '$1/src/client/index.ts',
             },
             {
-              find: '@deepseek-ai/dsh-client-ui-primitives',
+              find: /^@deepseek-ai\/dsh-client-ui-primitives(?:\/client)?$/,
               replacement: new URL('./tests/ui-primitives-stub.tsx', import.meta.url).pathname,
-            },
-            {
-              find: '@deepseek-ai/dsh-client-test-runtime',
-              replacement: new URL('./tests/client-test-runtime-stub.ts', import.meta.url).pathname,
             },
             {
               find: 'dsh-active-compression/remote',

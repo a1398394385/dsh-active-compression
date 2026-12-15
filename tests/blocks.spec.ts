@@ -148,6 +148,26 @@ describe('buildView', () => {
     expect(entriesOf(session)).toHaveLength(8)
   })
 
+  it('uses the model-written tool description as the tool block intent', () => {
+    const session = createSession('tool-intent')
+    writeTurn(session, 1, {
+      prompt: 'work',
+      tools: [
+        ['bash', 'ok', '{"command":"pnpm test","description":"Run the test suite"}'],
+        ['read', 'text', '{"file_path":"src/a.ts"}'],
+        ['glob', 'paths', '{"pattern":"*.ts","description":"   "}'],
+        ['grep', 'matches', 'not json'],
+      ],
+    })
+    const intents = view(session).blocks.filter(block => block.ref.part === 'tool').map(block => block.intent)
+    expect(intents).toEqual([
+      'bash: Run the test suite',
+      'read: {"file_path":"src/a.ts"}',
+      'glob: {"pattern":"*.ts","description":" "}',
+      'grep: not json',
+    ])
+  })
+
   it('folds intents to one clipped line', () => {
     const session = createSession('intent')
     writeTurn(session, 1, { prompt: `  ${'word '.repeat(40)}\n\n tail  `, text: 'x'.repeat(101) })
