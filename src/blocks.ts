@@ -208,8 +208,8 @@ function messageContentText(message: Message): string {
 }
 
 /**
- * 尾部保护区的条目下标。当前 turn 始终受保护；再按 turn 组向前扩展，直到已保护的 turn 数
- * 达到 `tailTurns` 或累计 token 达到 `tailTokens`，先触发者生效。另把最近
+ * 尾部保护区的条目下标：从最后一条开始逐条向前纳入，每纳入一条就比较累计 token 数与
+ * 覆盖的 turn 数，任一超过对应限制就停止，先触发者生效。另把最近
  * `tailUserMessages` 条真实用户输入本身划入保护区，与连续尾段取并集。
  * @param entries - 当前 surface 的条目。
  * @param params - 保护区参数。
@@ -222,15 +222,16 @@ export function protectedEntryIndices(
   const indices = new Set<number>()
   let turns = 0
   let tokens = 0
-  for (let index = entries.length - 1; index >= 0;) {
-    const turn = (entries[index] as AccEntry).node.turn
-    while (index >= 0 && (entries[index] as AccEntry).node.turn === turn) {
-      indices.add(index)
-      tokens += (entries[index] as AccEntry).tokens
-      index -= 1
+  let turn: number | undefined
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index] as AccEntry
+    indices.add(index)
+    tokens += entry.tokens
+    if (entry.node.turn !== turn) {
+      turn = entry.node.turn
+      turns += 1
     }
-    turns += 1
-    if (turns >= params.tailTurns || tokens >= params.tailTokens) break
+    if (turns > params.tailTurns || tokens > params.tailTokens) break
   }
   let users = 0
   for (let index = entries.length - 1; index >= 0 && users < params.tailUserMessages; index -= 1) {

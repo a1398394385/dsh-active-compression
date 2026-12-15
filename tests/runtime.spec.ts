@@ -109,12 +109,12 @@ function failure(code: string): Record<string, string> {
 
 const p = paramsFor(resolveConfig({}), undefined)
 /** 候选块短号，按清单顺序（token 相同时短号升序）。 */
-const LISTED = ['b1', 'b4', 'b7', 'b3', 'b6', 'b9']
+const LISTED = ['b1', 'b4', 'b7', 'b3', 'b6']
 /** 一条 1200 字符的输入约 308 token；回复里的 text 块不带角色框架，约 304 token。 */
 const PROMPT_TOKENS = 308
 const TEXT_TOKENS = 304
-/** 保留 b1 时被压的五块合计。 */
-const FOLDED_TOKENS = 2 * PROMPT_TOKENS + 3 * TEXT_TOKENS
+/** 保留 b1 时被压的四块合计。 */
+const FOLDED_TOKENS = 2 * PROMPT_TOKENS + 2 * TEXT_TOKENS
 
 describe('runtimeOf', () => {
   it('keeps one volatile runtime per session', () => {
@@ -143,7 +143,7 @@ describe('takeSnapshot', () => {
   it('summarises the view, the plan, the manifest, and the projected total', () => {
     const { snapshot } = fixture()
     const candidateTokens = snapshot.view.candidates.reduce((sum, block) => sum + block.tokens, 0)
-    expect(candidateTokens).toBe(3 * PROMPT_TOKENS + 3 * TEXT_TOKENS)
+    expect(candidateTokens).toBe(3 * PROMPT_TOKENS + 2 * TEXT_TOKENS)
     expect(snapshot.plan).toEqual({ tier: 'none', method: 'normal', pendingStrong: false })
     expect(snapshot.manifest.numbers.map(number => `b${number}`)).toEqual(LISTED)
     expect(snapshot.projected).toBe(snapshot.total - candidateTokens + computeSummaryBudget(candidateTokens, 0, snapshot.params))
@@ -152,7 +152,7 @@ describe('takeSnapshot', () => {
       method: 'normal',
       pendingStrong: false,
       zoneTokens: 0,
-      activeTokens: 3 * PROMPT_TOKENS + 3 * TEXT_TOKENS + snapshot.view.protectedBlocks.reduce((sum, block) => sum + block.tokens, 0),
+      activeTokens: candidateTokens + snapshot.view.protectedBlocks.reduce((sum, block) => sum + block.tokens, 0),
       projectedTokens: snapshot.projected,
       activeBlocks: snapshot.view.blocks.length,
       manifestText: snapshot.manifest.text,
@@ -180,7 +180,7 @@ describe('manifest and status text', () => {
     expect(text).toContain(`| a${'x'.repeat(98)}…`)
     expect(text).toContain('[context-status] tier=none')
     // 清单状态里的块保持 surface 顺序，面板上的清单才按大小降序显示。
-    expect(runtime.manifest?.blocks.map(block => block.number)).toEqual([1, 3, 4, 6, 7, 9])
+    expect(runtime.manifest?.blocks.map(block => block.number)).toEqual([1, 3, 4, 6, 7])
     const forced = statusText(snapshot, runtime, true)
     expect(forced).toContain('compress=strong')
     expect(forced).toContain('Forced strong compression')
@@ -272,7 +272,7 @@ describe('compressContext', () => {
     rejected([], 'x', 'ACC_MANIFEST_CONSUMED', /already consumed/)
     expect(runtime.manifest.consumed).toBe(true)
     armed(snapshot, runtime)
-    rejected(['b999', 'abc'], 'x', 'ACC_INVALID_KEEP', /Valid candidates: b1, b3, b4, b6, b7, b9/)
+    rejected(['b999', 'abc'], 'x', 'ACC_INVALID_KEEP', /Valid candidates: b1, b3, b4, b6, b7/)
     // b10 是受保护的当前 turn 输入：仍然活跃，但 keep 不得包含它。
     rejected(['b10'], 'x', 'ACC_INVALID_KEEP', /b10 \(protected tail\)/)
     armed(snapshot, runtime)
@@ -347,7 +347,7 @@ describe('compressContext', () => {
       ok: true,
       method: 'strong',
       forced: true,
-      compressed: { blocks: 5, tokens: FOLDED_TOKENS },
+      compressed: { blocks: 4, tokens: FOLDED_TOKENS },
       kept: { blocks: 1, tokens: PROMPT_TOKENS },
       tier: 'none',
       countedAsSuccess: true,
@@ -433,9 +433,9 @@ describe('compressContext', () => {
     if (record === undefined) throw new Error('fixture: no declaration')
     expect(accCompressDataSchema.parse(record.data)).toMatchObject({ method: 'strong', supersedes: [oldSummary], depth: 2 })
     // 旧摘要与它后面的空节点被同一个空节点接替。
-    expect(session.surface.nodes).toEqual([0, 28, 29, 20])
+    expect(session.surface.nodes).toEqual([0, 28, 29, 16, 20])
     const derived = session.deriveMessages().map(message => message.content.map(block => block.type === 'text' ? block.text : block.type).join(''))
-    expect(derived).toHaveLength(3)
+    expect(derived).toHaveLength(4)
     expect(derived[1]).toContain('second')
   })
 

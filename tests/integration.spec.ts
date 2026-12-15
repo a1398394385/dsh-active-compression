@@ -197,7 +197,7 @@ describe('the model-driven chain', () => {
     expect(status?.code).toBeUndefined()
     expect(status?.text).toContain('tier=L1')
     expect(status?.text).toMatch(/^b\d+ \| \d+ \| /m)
-    expect(compressResult.parse(JSON.parse(compress?.text ?? ''))).toMatchObject({ ok: true, method: 'normal', compressed: { blocks: 2 } })
+    expect(compressResult.parse(JSON.parse(compress?.text ?? ''))).toMatchObject({ ok: true, method: 'normal', compressed: { blocks: 1 } })
 
     const texts = textsOf(agent.session.deriveMessages())
     expect(texts[1]).toContain('<acc-summary depth="1" method="normal"')
@@ -209,13 +209,14 @@ describe('the model-driven chain', () => {
   })
 
   it('keeps a chosen block verbatim and folds the rest of its entry', async () => {
+    // tailTurns=1 时保护区停在 turn 2 的回复块，第一轮的 b3 才留在候选里。
     const h = await mountAcc([
       textReply('REPLY_MARKER'), textReply('r2'),
       toolReply('c1', 'context_status', {}),
       // 第一轮的短号：输入 b1，回复的文本块 b3。
       toolReply('c2', 'compress_context', { keep: ['b3'], summary: 'folded the input, kept the reply.' }),
       textReply('r3'),
-    ], { config: ACTIVE })
+    ], { config: Object.assign({}, ACTIVE, { tailTurns: 1 }) })
     const agent = await h.agent('keep')
     await h.say(agent, bulk('PROMPT_A ', 320))
     await h.say(agent, bulk('PROMPT_B ', 320))
@@ -223,7 +224,7 @@ describe('the model-driven chain', () => {
 
     const [status, compress] = callsOf(agent.session)
     expect(status?.text).toContain('b3 |')
-    expect(compressResult.parse(JSON.parse(compress?.text ?? ''))).toMatchObject({ ok: true, kept: { blocks: 1 }, compressed: { blocks: 1 } })
+    expect(compressResult.parse(JSON.parse(compress?.text ?? ''))).toMatchObject({ ok: true, kept: { blocks: 1 }, compressed: { blocks: 2 } })
     const texts = textsOf(agent.session.deriveMessages())
     expect(texts[1]).toContain('folded the input, kept the reply.')
     expect(texts[2]).toBe('REPLY_MARKER')

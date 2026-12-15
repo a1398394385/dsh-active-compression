@@ -93,29 +93,42 @@ describe('buildView', () => {
     expect(broken.blocks.find(block => block.ref.part === 'tool')).toMatchObject({ tokens: 10, intent: 'the result text' })
   })
 
-  it('protects whole recent turns until the turn count or the token budget is reached', () => {
+  it('walks backwards block by block, stopping as soon as either limit is exceeded', () => {
     const session = history()
     const byTurns = view(session, { tailTurns: 2 })
-    expect(sorted(byTurns.protectedIndices)).toEqual([4, 5, 6, 7])
-    expect(numbers(byTurns.candidates)).toEqual([1, 2, 3, 4])
-    expect(numbers(byTurns.protectedBlocks)).toEqual([5, 7, 8, 10])
+    expect(sorted(byTurns.protectedIndices)).toEqual([3, 4, 5, 6, 7])
+    expect(numbers(byTurns.candidates)).toEqual([1, 2, 3])
+    expect(numbers(byTurns.protectedBlocks)).toEqual([4, 5, 7, 8, 10])
 
-    // 最近一组刚好 20 token，先撞上 token 预算。
+    // 逐条累计到 30 token，超过 20 token 预算就停在 turn 2 的 user 块。
     const byTokens = view(session, { tailTurns: 2, tailTokens: 20 })
-    expect(sorted(byTokens.protectedIndices)).toEqual([6, 7])
-    expect(numbers(byTokens.candidates)).toEqual([1, 2, 3, 4, 5, 7])
+    expect(sorted(byTokens.protectedIndices)).toEqual([5, 6, 7])
+    expect(numbers(byTokens.candidates)).toEqual([1, 2, 3, 4, 5])
+    expect(numbers(byTokens.protectedBlocks)).toEqual([7, 8, 10])
 
-    // 预算更小：第一组就已超过，仍然只保护这一组。
+    // 预算更小：第一块就已超过，只保护最后一条。
     const tiny = view(session, { tailTurns: 2, tailTokens: 1 })
-    expect(numbers(tiny.candidates)).toEqual([1, 2, 3, 4, 5, 7])
+    expect(sorted(tiny.protectedIndices)).toEqual([7])
+    expect(numbers(tiny.candidates)).toEqual([1, 2, 3, 4, 5, 7, 8])
+  })
+
+  it('stops mid-turn instead of letting the whole previous turn swallow the candidates', () => {
+    // 两个 turn、tailTurns=4 的会话：旧实现会把整个 turn 1 也吞进保护区，候选归零。
+    const session = createSession('tail-block-walk')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'first', reasoning: 'plan one', text: 'answer one', tools: [['read', 'result one']] })
+    writeTurn(session, 2, { prompt: 'second', text: 'answer two' })
+    const result = view(session, { tailTurns: 4, tailTokens: 40 })
+    expect(sorted(result.protectedIndices)).toEqual([2, 3, 4, 5])
+    expect(numbers(result.candidates)).toEqual([1])
   })
 
   it('also protects the latest real user prompts outside the protected tail', () => {
     const session = history()
     const result = view(session, { tailTurns: 1, tailUserMessages: 2 })
-    expect(sorted(result.protectedIndices)).toEqual([4, 6, 7])
-    expect(numbers(result.candidates)).toEqual([1, 2, 3, 4, 7])
-    expect(numbers(result.protectedBlocks)).toEqual([5, 8, 10])
+    expect(sorted(result.protectedIndices)).toEqual([4, 5, 6, 7])
+    expect(numbers(result.candidates)).toEqual([1, 2, 3, 4])
+    expect(numbers(result.protectedBlocks)).toEqual([5, 7, 8, 10])
   })
 
   it('keeps everything before the last summary out of the candidates', () => {
@@ -129,16 +142,16 @@ describe('buildView', () => {
     expect(result.zoneEdge).toBe(3)
     expect(result.zoneTokens).toBe(10)
     expect(result.lastSummary).toMatchObject({ summary: true, blocks: [] })
-    expect(numbers(result.candidates)).toEqual([4, 6])
+    expect(numbers(result.candidates)).toEqual([4])
   })
 
   it('keeps reasoning of a tool-calling message out of the manifest in with-tools mode', () => {
     const session = history()
     const result = view(session, { tailTurns: 1, thinkingMode: 'with-tools' })
     expect(numbers(result.blocks)).toEqual([1, 2, 3, 4, 5, 7, 8, 10])
-    expect(numbers(result.candidates)).toEqual([1, 3, 4, 5, 7])
+    expect(numbers(result.candidates)).toEqual([1, 3, 4, 5])
     const second = buildView(foldOf(session), session.deriveMessages(), counting, { ...LOOSE, tailTurns: 1, thinkingMode: 'independent' })
-    expect(numbers(second.candidates)).toEqual([1, 2, 3, 4, 5, 7])
+    expect(numbers(second.candidates)).toEqual([1, 2, 3, 4, 5])
   })
 
   it('throws when the folded nodes and the derived messages disagree', () => {
@@ -178,10 +191,11 @@ describe('buildView', () => {
 })
 
 describe('protectedEntryIndices', () => {
-  it('always protects the latest turn group', () => {
+  it('walks one block at a time and stops after the limit is exceeded', () => {
     expect(protectedEntryIndices([], LOOSE).size).toBe(0)
     const entries = entriesOf(history())
-    expect(sorted(protectedEntryIndices(entries, { tailTurns: 0, tailTokens: 0, tailUserMessages: 0 }))).toEqual([6, 7])
+    // 两个限制都为 0：纳入最后一条即超过。
+    expect(sorted(protectedEntryIndices(entries, { tailTurns: 0, tailTokens: 0, tailUserMessages: 0 }))).toEqual([7])
     expect(sorted(protectedEntryIndices(entries, { tailTurns: 9, tailTokens: 30, tailUserMessages: 0 }))).toEqual([4, 5, 6, 7])
   })
 
@@ -189,9 +203,9 @@ describe('protectedEntryIndices', () => {
     const session = history()
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hint' }], source: { kind: 'acc-hint' } }), { surfaceOp: 'append' })
     session.append('user/message', summary('a summary'), { surfaceOp: 'append' })
-    // 提示与摘要和第三个 turn 同组；它们不是用户输入，第二条真实用户输入落在第二个 turn。
-    const indices = protectedEntryIndices(entriesOf(session), { tailTurns: 1, tailTokens: 0, tailUserMessages: 2 })
-    expect(sorted(indices)).toEqual([4, 6, 7, 8, 9])
+    // 连续尾段只含最后一条；提示（8）与摘要（9）都不是真实用户输入。
+    const indices = protectedEntryIndices(entriesOf(session), { tailTurns: 0, tailTokens: 1_000_000, tailUserMessages: 2 })
+    expect(sorted(indices)).toEqual([4, 6, 9])
   })
 })
 
