@@ -19,7 +19,13 @@ import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, 
 const STATUS_DESCRIPTION
   = `Check the ACC context dashboard and fetch the current compression manifest (context management).
 
-Returns the prompt tier (L1/L2/L3), the compression method allowed this round (normal/strong), active-zone and projected token totals, optional breakeven turns, the standing instruction, and the current round's manifest: every compressible block as a bN short id with its token size, age in turns (Nt), and intent, largest first (blocks cut by the manifest budget are exempt this round and re-listed next round).
+Returns the prompt tier (L1/L2/L3), the compression method allowed this round (normal/strong), active-zone and projected token totals, optional breakeven turns, the standing instruction, and the current round's manifest, largest first (blocks cut by the manifest budget are exempt this round and re-listed next round).
+
+Each manifest line is bN | tokens | age | intent:
+- bN: block short id; pass it to compress_context in keep.
+- tokens: estimated token count of the block.
+- age: number of real user turns since the block; 0t is the current turn. Tool steps and injected hints do not count.
+- intent: truncated one-line preview of the block (tool call intent for tool blocks).
 
 Every call returns the latest snapshot and refreshes the round: the manifest it returns is THE compression scope — compress_context keep ids must come from the most recent context_status return, and a successful compress consumes it. Call any time; a good habit is to check after finishing a stage of work and compress what has settled.`
 

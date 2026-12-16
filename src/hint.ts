@@ -1,8 +1,7 @@
 /**
  * 模型可见的压缩提示文案：状态行、档位指令、强制轮与强力说明、清单指针与清单前言。
  *
- * 文案逐字对齐 oh-my-pi-desktop 的 ACP 实现（host/acp-status-tool.ts），包括
- * 强制轮指针的 "context_status return above" 措辞。同一轮状态不变时渲染逐字节相同。
+ * 同一轮状态不变时渲染逐字节相同。
  *
  * @module
  */
@@ -68,11 +67,14 @@ export function statusRow(fields: AccStatusFields, marker: string, forced = fals
   return `${marker} tier=${fields.tier} compress=${method} zone=${fields.zoneTokens} tokens active=${fields.activeTokens} tokens projected=${fields.projectedTokens} tokens activeBlocks=${fields.activeBlocks}`
 }
 
+const MANIFEST_PREAMBLE_HEAD
+  = 'Current compression manifest (largest first; bN | tokens | age in user turns, 0t=current | preview). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it'
+
 /** 清单前言；`forced` 为真时提示这条消息就是当轮清单。 */
 function manifestPreamble(forced: boolean): string {
   return forced
-    ? 'Current compression manifest (largest first; bN | tokens | age | intent). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it. Compress from this list now:'
-    : 'Current compression manifest (largest first; bN | tokens | age | intent). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it; call context_status again for the next round:'
+    ? `${MANIFEST_PREAMBLE_HEAD}. Compress from this list now:`
+    : `${MANIFEST_PREAMBLE_HEAD}; call context_status again for the next round:`
 }
 
 /**

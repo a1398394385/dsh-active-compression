@@ -358,6 +358,8 @@ describe('escalation', () => {
     const h = await mountAcc(Array.from({ length: 20 }, () => script), {
       config: Object.assign({}, ACTIVE, { l2: 1, l3: 100 }),
       compaction: { thresholdRatio: 0.2, headroomTokens: 1, retainRatio: 0.001 },
+      // 列图例会抬高压缩后的基础占用；12K 窗口的 20% 压力线给该用例留出余量。
+      contextWindow: 12_000,
     })
     const agent = await h.agent('fallback-low')
     await h.say(agent, bulk('PROMPT_A ', 2_000))

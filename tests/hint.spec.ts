@@ -79,11 +79,11 @@ describe('renderMilestone', () => {
 })
 
 describe('renderStatus', () => {
-  it('renders the dashboard and the manifest with the age column', () => {
+  it('renders the dashboard and the manifest with its column legend', () => {
     expect(renderStatus(fields(), p)).toBe([
       STATUS_ROW,
       TIER_INSTRUCTIONS.L1(p),
-      'Current compression manifest (largest first; bN | tokens | age | intent). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it; call context_status again for the next round:',
+      'Current compression manifest (largest first; bN | tokens | age in user turns, 0t=current | preview). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it; call context_status again for the next round:',
       'b1 | 50 | 2t | intent',
     ].join('\n'))
   })
@@ -93,7 +93,7 @@ describe('renderStatus', () => {
       '[context-status] tier=L1 compress=strong zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4',
       FORCED_COMPRESSION_INSTRUCTION,
       STRONG_ZONE_INSTRUCTION,
-      'Current compression manifest (largest first; bN | tokens | age | intent). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it. Compress from this list now:',
+      'Current compression manifest (largest first; bN | tokens | age in user turns, 0t=current | preview). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it. Compress from this list now:',
       'b1 | 50 | 2t | intent',
     ].join('\n'))
   })
