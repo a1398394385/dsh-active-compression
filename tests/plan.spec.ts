@@ -3,6 +3,7 @@ import { Config, paramsFor, resolveConfig } from '../src/config.ts'
 import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
+  ACC_IMAGE_DEFAULTS,
   computeRoundPlan,
   computeSummaryBudget,
   computeTier,
@@ -114,7 +115,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(22)
+    expect(Object.keys(dict)).toHaveLength(26)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -142,6 +143,10 @@ describe('configuration', () => {
       milestoneSteps: undefined,
       zoneLimitRatio: undefined,
       zoneLimitUnit: 'percent',
+      imageCompression: ACC_IMAGE_DEFAULTS.enabled,
+      imageMaxDimension: undefined,
+      imageTargetKB: undefined,
+      imageMaxKB: undefined,
     })
     const raw: Record<string, unknown> = { thinkingMode: 'with-tools', l3: 900, extra: 1 }
     expect(plainValues(Config(raw) as unknown as Record<string, unknown>)).toMatchObject({ thinkingMode: 'with-tools', l3: 900 })
@@ -166,11 +171,17 @@ describe('configuration', () => {
       tailUserMessages: ACC_DEFAULT_PARAMS.tailUserMessages,
       milestoneSteps: ACC_DEFAULT_PARAMS.milestoneSteps,
       zoneLimitRatio: ACC_DEFAULT_PERCENT_PARAMS.zoneLimitRatio,
+      imageCompression: ACC_IMAGE_DEFAULTS.enabled,
+      imageMaxDimension: ACC_IMAGE_DEFAULTS.maxDimension,
+      imageTargetKB: ACC_IMAGE_DEFAULTS.targetKB,
+      imageMaxKB: ACC_IMAGE_DEFAULTS.maxKB,
     })
-    expect(resolveConfig({ thinkingMode: 'with-tools', tailTurns: 0 })).toMatchObject({
+    expect(resolveConfig({ thinkingMode: 'with-tools', tailTurns: 0, imageCompression: false, imageMaxDimension: 1280 })).toMatchObject({
       lines: { l1: 25, l2: 50, l3: 80 },
       thinkingMode: 'with-tools',
       tailTurns: 0,
+      imageCompression: false,
+      imageMaxDimension: 1280,
     })
   })
 

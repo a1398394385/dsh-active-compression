@@ -9,6 +9,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
@@ -16,6 +17,7 @@ import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/ds
 import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, resolveConfig } from './config.ts'
+import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf } from './measure.ts'
 import { accCompressProjection } from './projection.ts'
@@ -103,6 +105,11 @@ function plainConfig<T>(value: T): T {
  */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const resolved = resolveConfig(plainConfig(config))
+  if (resolved.imageCompression) {
+    ctx.inject(['attachments'], (child) => {
+      installImageRequestClamp(child, imageClampPolicyOf(resolved))
+    })
+  }
   // 与 OMP 一致：ACC 会话的系统提示带上主动压缩规则；非 ACC 会话返回空串，不贡献文本。
   ctx.systemPrompt.section({
     name: 'acc:context-budget',

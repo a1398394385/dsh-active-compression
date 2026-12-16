@@ -53,13 +53,16 @@ export type AccSettingsSectionProps = PropsRuntime<'settings.section'> & PropsLo
 type Translate = AccSettingsSectionProps['t']
 
 /** 数字字段在读值后跟随的单位文案键。 */
-type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare'
+type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare' | 'unitPx' | 'unitKB'
 
 const FIELD_UNITS: Partial<Record<AccConfigField, UnitKey>> = {
   manifestRenderBudget: 'unitTokens',
   tailTurns: 'unitTurns',
   tailUserMessages: 'unitItems',
   milestoneSteps: 'unitItems',
+  imageMaxDimension: 'unitPx',
+  imageTargetKB: 'unitKB',
+  imageMaxKB: 'unitKB',
 }
 
 const intFormatter = new Intl.NumberFormat()
@@ -127,14 +130,19 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
   // 空输入框用内置默认值作提示；带单位字段跟随当前单位。
   const placeholder = def.kind === 'number' ? String(def.defaults[unit ?? 'percent']) : undefined
   const message = state.invalid ? t('fieldInvalid') : t(def.hintKey)
-  const current = def.kind === 'choice'
-    ? def.choices.find(choice => choice.value === state.text)?.value ?? def.choices[0]?.value ?? ''
-    : undefined
+  const segmented = def.kind === 'choice'
+    ? def.choices
+    : def.kind === 'boolean'
+      ? [{ value: 'true', labelKey: def.trueLabelKey }, { value: 'false', labelKey: def.falseLabelKey }]
+      : undefined
+  const current = segmented === undefined
+    ? undefined
+    : segmented.find(choice => choice.value === state.text)?.value ?? segmented[0]?.value ?? ''
   return (
     <div className={css.row} data-acc-field={def.field}>
       <div className={css.rowText}>
         <span className={css.labelLine}>
-          {def.kind === 'choice'
+          {segmented !== undefined
             ? <span className={css.rowLabel}>{t(def.labelKey)}</span>
             : <label className={css.rowLabel} htmlFor={id}>{t(def.labelKey)}</label>}
           {def.field === 'l3' ? <L3Tip t={t} /> : null}
@@ -155,12 +163,12 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
         <span id={hintId} className={css.rowHint} title={message}>{message}</span>
       </div>
       <div className={css.rowControl}>
-        {def.kind === 'choice'
+        {segmented !== undefined
           ? (
             <SegmentedControl
               id={id}
               value={current ?? ''}
-              options={def.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
+              options={segmented.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
               onChange={(next) => { actions.edit(def.field, next) }}
               label={t(def.labelKey)}
               disabled={disabled}

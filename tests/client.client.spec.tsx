@@ -503,6 +503,9 @@ describe('active-compression client settings & stats section', () => {
     expect(placeholderOf('Tail user messages')).toBe('20')
     expect(placeholderOf('Milestone steps')).toBe('10')
     expect(placeholderOf('Zone limit')).toBe('35')
+    expect(placeholderOf('Max long edge')).toBe('1568')
+    expect(placeholderOf('Target size')).toBe('200')
+    expect(placeholderOf('Hard size cap')).toBe('350')
 
     // 切到 K 后，提示值换成该单位的内置默认值。
     fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
@@ -519,7 +522,7 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(13)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(17)
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
@@ -538,6 +541,13 @@ describe('active-compression client settings & stats section', () => {
     fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Off' }))
+    await waitFor(() => { expect(save.disabled).toBe(false) })
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['imageCompression'], value: false }], 3)
     })
   })
 

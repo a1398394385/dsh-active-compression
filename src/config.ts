@@ -8,6 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
+  ACC_IMAGE_DEFAULTS,
   tokenBudget,
   type AccParams,
   type TokenUnit,
@@ -62,6 +63,14 @@ export interface Config {
   zoneLimitRatio?: number
   /** Unit of zoneLimitRatio. */
   zoneLimitUnit?: TokenUnit
+  /** 是否在模型请求前自动压缩超出预算的图片；默认开启。 */
+  imageCompression?: boolean
+  /** 发送给模型的图片长边像素上限；默认 1568px。 */
+  imageMaxDimension?: number
+  /** 单张请求图片的软压缩目标体积（KB）；超出时触发降质或转码，默认 200KB。 */
+  imageTargetKB?: number
+  /** 单张请求图片的硬上限体积（KB）；超出时继续缩小分辨率，默认 350KB。 */
+  imageMaxKB?: number
   /** Space reserved for output. */
 }
 
@@ -98,6 +107,10 @@ export const Config = z.object({
   milestoneSteps: z.number().step(1).min(0).volatile(),
   zoneLimitRatio: z.number().min(0).volatile(),
   zoneLimitUnit: UNIT.default('percent').volatile(),
+  imageCompression: z.boolean().default(ACC_IMAGE_DEFAULTS.enabled).volatile(),
+  imageMaxDimension: z.number().step(1).min(1).volatile(),
+  imageTargetKB: z.number().step(1).min(1).volatile(),
+  imageMaxKB: z.number().step(1).min(1).volatile(),
 })
 
 /** 校验后的配置：token 类字段按各自的单位保存，换算延后到窗口可知时。 */
@@ -127,6 +140,14 @@ export interface ResolvedConfig {
   readonly milestoneSteps: number
   readonly zoneLimitRatio: number
   readonly zoneLimitUnit: TokenUnit
+  /** 是否开启发送前图片自动压缩。 */
+  readonly imageCompression: boolean
+  /** 请求图片的长边像素上限。 */
+  readonly imageMaxDimension: number
+  /** 请求图片的软压缩目标体积（KB）。 */
+  readonly imageTargetKB: number
+  /** 请求图片的硬上限体积（KB）。 */
+  readonly imageMaxKB: number
 }
 
 /** 档位判定使用的完整参数：档位参数加上 thinking 块的压缩方式。 */
@@ -165,6 +186,10 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     milestoneSteps: config.milestoneSteps ?? ACC_DEFAULT_PARAMS.milestoneSteps,
     zoneLimitRatio: config.zoneLimitRatio ?? defaults.zoneLimitRatio,
     zoneLimitUnit: config.zoneLimitUnit ?? defaults.zoneLimitUnit,
+    imageCompression: config.imageCompression ?? ACC_IMAGE_DEFAULTS.enabled,
+    imageMaxDimension: config.imageMaxDimension ?? ACC_IMAGE_DEFAULTS.maxDimension,
+    imageTargetKB: config.imageTargetKB ?? ACC_IMAGE_DEFAULTS.targetKB,
+    imageMaxKB: config.imageMaxKB ?? ACC_IMAGE_DEFAULTS.maxKB,
   })
 }
 

@@ -4,7 +4,7 @@
  * @module
  */
 
-import { ACC_DEFAULT_PARAMS, ACC_DEFAULT_PERCENT_PARAMS, type AccParams, type TokenUnit } from '../plan.ts'
+import { ACC_DEFAULT_PARAMS, ACC_DEFAULT_PERCENT_PARAMS, ACC_IMAGE_DEFAULTS, type AccParams, type TokenUnit } from '../plan.ts'
 import type { AccCompactionLocaleKey } from './locales.ts'
 
 /** 设置页可编辑的部署配置字段。 */
@@ -30,6 +30,10 @@ export type AccConfigField =
   | 'milestoneSteps'
   | 'zoneLimitRatio'
   | 'zoneLimitUnit'
+  | 'imageCompression'
+  | 'imageMaxDimension'
+  | 'imageTargetKB'
+  | 'imageMaxKB'
 
 interface AccFieldBase {
   readonly field: AccConfigField
@@ -66,12 +70,19 @@ export interface AccChoiceField extends AccFieldBase {
   readonly choices: readonly { readonly value: string; readonly labelKey: AccCompactionLocaleKey }[]
 }
 
+/** 布尔开关字段，渲染为开启/关闭分段控件。 */
+export interface AccBooleanField extends AccFieldBase {
+  readonly kind: 'boolean'
+  readonly trueLabelKey: AccCompactionLocaleKey
+  readonly falseLabelKey: AccCompactionLocaleKey
+}
+
 /** 一个字段的完整定义。 */
-export type AccConfigFieldDef = AccNumberField | AccTextField | AccChoiceField
+export type AccConfigFieldDef = AccNumberField | AccTextField | AccChoiceField | AccBooleanField
 
 /** 配置区的一个分组。 */
 export interface AccConfigGroupDef {
-  readonly id: 'units' | 'budget' | 'tail' | 'guard'
+  readonly id: 'units' | 'budget' | 'tail' | 'guard' | 'image'
   readonly titleKey: AccCompactionLocaleKey
   readonly fields: readonly AccConfigFieldDef[]
 }
@@ -122,6 +133,41 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
     fields: [
       { field: 'milestoneSteps', kind: 'number', defaults: defaultsOf('milestoneSteps'), labelKey: 'fieldMilestoneStepsLabel', hintKey: 'fieldMilestoneStepsHint' },
       { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', defaults: defaultsOf('zoneLimitRatio'), labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
+    ],
+  },
+  {
+    id: 'image',
+    titleKey: 'groupImage',
+    fields: [
+      {
+        field: 'imageCompression',
+        kind: 'boolean',
+        labelKey: 'fieldImageCompressionLabel',
+        hintKey: 'fieldImageCompressionHint',
+        trueLabelKey: 'choiceImageOn',
+        falseLabelKey: 'choiceImageOff',
+      },
+      {
+        field: 'imageMaxDimension',
+        kind: 'number',
+        defaults: { percent: ACC_IMAGE_DEFAULTS.maxDimension, fixed: ACC_IMAGE_DEFAULTS.maxDimension },
+        labelKey: 'fieldImageMaxDimensionLabel',
+        hintKey: 'fieldImageMaxDimensionHint',
+      },
+      {
+        field: 'imageTargetKB',
+        kind: 'number',
+        defaults: { percent: ACC_IMAGE_DEFAULTS.targetKB, fixed: ACC_IMAGE_DEFAULTS.targetKB },
+        labelKey: 'fieldImageTargetKBLabel',
+        hintKey: 'fieldImageTargetKBHint',
+      },
+      {
+        field: 'imageMaxKB',
+        kind: 'number',
+        defaults: { percent: ACC_IMAGE_DEFAULTS.maxKB, fixed: ACC_IMAGE_DEFAULTS.maxKB },
+        labelKey: 'fieldImageMaxKBLabel',
+        hintKey: 'fieldImageMaxKBHint',
+      },
     ],
   },
 ]

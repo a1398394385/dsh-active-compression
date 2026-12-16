@@ -89,9 +89,25 @@ function choiceSpec(def: AccConfigFieldDef & { kind: 'choice' }): SettingsFieldS
   }
 }
 
+/** 布尔字段的转换规格：以字符串 `"true"`/`"false"` 驱动分段控件，写回布尔值。 */
+function booleanSpec(def: AccConfigFieldDef & { kind: 'boolean' }): SettingsFieldSpec {
+  return {
+    field: def.field,
+    format: (value) => (typeof value === 'boolean' ? String(value) : ''),
+    parse: (text) => {
+      const trimmed = text.trim()
+      if (trimmed === '') return { kind: 'clear' }
+      if (trimmed === 'true') return { kind: 'set', value: true }
+      if (trimmed === 'false') return { kind: 'set', value: false }
+      return undefined
+    },
+  }
+}
+
 function specFor(def: AccConfigFieldDef): SettingsFieldSpec {
   if (def.kind === 'number') return settingsNumberField(def.field)
   if (def.kind === 'text') return settingsTextField(def.field)
+  if (def.kind === 'boolean') return booleanSpec(def)
   return choiceSpec(def)
 }
 

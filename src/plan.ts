@@ -44,6 +44,14 @@ export type TokenUnit = 'fixed' | 'percent'
 /** 清单渲染预算的默认值，按 token 绝对值计。 */
 export const ACC_MANIFEST_RENDER_BUDGET = 8_000
 
+/** 请求侧图片自动压缩的默认参数。 */
+export const ACC_IMAGE_DEFAULTS = Object.freeze({
+  enabled: true,
+  maxDimension: 1_568,
+  targetKB: 200,
+  maxKB: 350,
+})
+
 /** 参数默认值；除按绝对 token 计的 manifestRenderBudget 外，其余 token 预算以千 token 计（l1: 200 即 200K token）。 */
 export const ACC_DEFAULT_PARAMS: AccParams = Object.freeze({
   l1: 200,
