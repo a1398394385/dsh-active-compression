@@ -20,6 +20,8 @@ export interface AccParams {
   minCompress: number
   /** 摘要预算的硬上限。 */
   summaryBudgetMax: number
+  /** 每轮 `context_status` 清单的渲染 token 预算；超出预算的较小块本轮豁免。 */
+  manifestRenderBudget: number
   /** 摘要预算基数的除数。 */
   summaryDivisor: number
   /** 尾部保护区至少保留的最近 turn 数。 */
@@ -39,7 +41,10 @@ export interface AccParams {
 /** 一个 token 类字段的单位：`fixed` 为千 token，`percent` 为窗口百分比。 */
 export type TokenUnit = 'fixed' | 'percent'
 
-/** 参数默认值；全部 token 预算以千 token 计（l1: 200 即 200K token）。 */
+/** 清单渲染预算的默认值，按 token 绝对值计。 */
+export const ACC_MANIFEST_RENDER_BUDGET = 8_000
+
+/** 参数默认值；除按绝对 token 计的 manifestRenderBudget 外，其余 token 预算以千 token 计（l1: 200 即 200K token）。 */
 export const ACC_DEFAULT_PARAMS: AccParams = Object.freeze({
   l1: 200,
   l2: 400,
@@ -47,6 +52,7 @@ export const ACC_DEFAULT_PARAMS: AccParams = Object.freeze({
   target: 100,
   minCompress: 150,
   summaryBudgetMax: 8,
+  manifestRenderBudget: ACC_MANIFEST_RENDER_BUDGET,
   summaryDivisor: 3,
   tailTurns: 4,
   tailTokens: 10,
@@ -57,7 +63,7 @@ export const ACC_DEFAULT_PARAMS: AccParams = Object.freeze({
 })
 
 /**
- * 内置原始配置值：token 类字段默认按窗口百分比计。
+ * 内置原始配置值：token 类字段默认按窗口百分比计（manifestRenderBudget 按绝对 token 计）。
  * 取值以 1M 窗口反推，使 1M 窗口上的行为与固定值默认值一致。
  */
 export const ACC_DEFAULT_PERCENT_PARAMS: AccParams = Object.freeze({
@@ -67,6 +73,7 @@ export const ACC_DEFAULT_PERCENT_PARAMS: AccParams = Object.freeze({
   target: 10,
   minCompress: 15,
   summaryBudgetMax: 1,
+  manifestRenderBudget: ACC_MANIFEST_RENDER_BUDGET,
   summaryDivisor: 3,
   tailTurns: 4,
   tailTokens: 1,
@@ -131,9 +138,6 @@ export function computeRoundPlan(
   const strong = totalTokens > p.l3 || (pendingStrong && totalTokens > p.l1)
   return { tier: computeTier(totalTokens, p), method: strong ? 'strong' : 'normal', pendingStrong }
 }
-
-/** 候选清单渲染的 token 预算；超出部分的小块本轮豁免。 */
-export const ACC_MANIFEST_RENDER_BUDGET = 8_000
 
 /**
  * 摘要预算：被压量与参与重置的旧摘要量之和除以除数，再受硬上限约束。

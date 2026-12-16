@@ -159,6 +159,15 @@ describe('takeSnapshot', () => {
     })
   })
 
+  it('limits the manifest by the configured render budget', () => {
+    const tight = fixture({ manifestRenderBudget: 1 })
+    expect(tight.snapshot.manifest.numbers).toHaveLength(1)
+    expect(tight.snapshot.manifest.exempt).toBe(4)
+    const roomy = fixture({ manifestRenderBudget: 8_000 })
+    expect(roomy.snapshot.manifest.numbers.map(number => `b${number}`)).toEqual(LISTED)
+    expect(roomy.snapshot.manifest.exempt).toBe(0)
+  })
+
   it('refuses a session whose compression writes are incomplete', () => {
     const session = createSession('broken')
     const stray: UserMessage = createUserMessage({

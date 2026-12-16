@@ -22,6 +22,7 @@ export type AccConfigField =
   | 'minCompressUnit'
   | 'summaryBudgetMax'
   | 'summaryBudgetMaxUnit'
+  | 'manifestRenderBudget'
   | 'tailTurns'
   | 'tailTokens'
   | 'tailTokensUnit'
@@ -103,6 +104,7 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
       { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
       { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
       { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', defaults: defaultsOf('summaryBudgetMax'), labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },
+      { field: 'manifestRenderBudget', kind: 'number', defaults: defaultsOf('manifestRenderBudget'), labelKey: 'fieldManifestRenderBudgetLabel', hintKey: 'fieldManifestRenderBudgetHint' },
     ],
   },
   {

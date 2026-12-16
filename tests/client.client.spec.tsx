@@ -497,6 +497,7 @@ describe('active-compression client settings & stats section', () => {
     expect(placeholderOf('Verbatim ceiling')).toBe('10')
     expect(placeholderOf('Minimum fold')).toBe('15')
     expect(placeholderOf('Summary budget cap')).toBe('1')
+    expect(placeholderOf('Manifest render budget')).toBe('8000')
     expect(placeholderOf('Tail turns')).toBe('4')
     expect(placeholderOf('Tail tokens')).toBe('1')
     expect(placeholderOf('Tail user messages')).toBe('20')
@@ -518,7 +519,7 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(12)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(13)
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement

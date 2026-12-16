@@ -56,6 +56,7 @@ type Translate = AccSettingsSectionProps['t']
 type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare'
 
 const FIELD_UNITS: Partial<Record<AccConfigField, UnitKey>> = {
+  manifestRenderBudget: 'unitTokens',
   tailTurns: 'unitTurns',
   tailUserMessages: 'unitItems',
   milestoneSteps: 'unitItems',

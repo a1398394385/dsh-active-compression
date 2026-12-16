@@ -1,0 +1,149 @@
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: radial-gradient(1200px 600px at 50% -100px, #1a1a1c 0%, #0b0b0c 55%);
+  color: #e7e4e0;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  width: min(720px, calc(100vw - 40px));
+  margin: 0 auto;
+  padding: 40px 0 56px;
+}
+
+.head {
+  margin-bottom: 18px;
+}
+
+.kicker {
+  margin: 0 0 8px;
+  color: #8e8a86;
+  font: 500 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.lede {
+  margin: 0;
+  max-width: 640px;
+  color: #9b9792;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 10px;
+}
+
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: #161617;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+}
+
+.seg-btn,
+.lang {
+  font: inherit;
+  font-size: 12px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.seg-btn {
+  color: #9a9692;
+  background: transparent;
+  padding: 4px 10px;
+}
+
+.seg-btn.active {
+  color: #f1efec;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.lang {
+  color: #b8b4af;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 10px;
+}
+
+.sidebar-frame {
+  overflow: hidden;
+  background: #1b1917;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+}
+
+.tabstrip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  background: #1d1b19;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  color: #f0ede9;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 6px;
+}
+
+.tab-close {
+  opacity: 0.5;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.add {
+  margin-left: auto;
+  color: #888;
+  font-size: 16px;
+}
+
+.panel-body {
+  height: 680px;
+  background: #1b1917;
+}
+
+.foot {
+  margin-top: 14px;
+  color: #7d7975;
+  font-size: 12px;
+}

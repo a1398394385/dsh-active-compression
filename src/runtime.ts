@@ -16,7 +16,6 @@ import { AccCompactionError } from './error.ts'
 import { renderEphemeral, renderMilestone, renderStatus, type AccStatusFields } from './hint.ts'
 import { contextWindowOf, pricing, totalTokens, type AccAnchor, type ModelRoute } from './measure.ts'
 import {
-  ACC_MANIFEST_RENDER_BUDGET,
   computeRoundPlan,
   computeSummaryBudget,
   computeTier,
@@ -144,7 +143,7 @@ export function takeSnapshot(
     params,
     total,
     plan: computeRoundPlan(total, params, { tokens: view.zoneTokens, limitTokens: zoneLimitTokens(window, params) }),
-    manifest: renderManifest(view.candidates, pricing, ACC_MANIFEST_RENDER_BUDGET),
+    manifest: renderManifest(view.candidates, pricing, params.manifestRenderBudget),
     projected: Math.max(0, total - candidateTokens + computeSummaryBudget(candidateTokens, 0, params)),
   }
 }

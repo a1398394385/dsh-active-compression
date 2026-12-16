@@ -114,7 +114,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(21)
+    expect(Object.keys(dict)).toHaveLength(22)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -133,6 +133,7 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: undefined,
       summaryBudgetMaxUnit: 'percent',
+      manifestRenderBudget: undefined,
       summaryDivisor: ACC_DEFAULT_PARAMS.summaryDivisor,
       tailTurns: undefined,
       tailTokens: undefined,
@@ -158,6 +159,7 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: ACC_DEFAULT_PERCENT_PARAMS.summaryBudgetMax,
       summaryBudgetMaxUnit: 'percent',
+      manifestRenderBudget: 8_000,
       tailTokens: ACC_DEFAULT_PERCENT_PARAMS.tailTokens,
       tailTokensUnit: 'percent',
       tailTurns: ACC_DEFAULT_PARAMS.tailTurns,
@@ -186,6 +188,7 @@ describe('configuration', () => {
       target: 100,
       minCompress: 150,
       summaryBudgetMax: 10,
+      manifestRenderBudget: 8_000,
       tailTokens: 10,
       thinkingMode: 'with-tools',
       tailTurns: p.tailTurns,
@@ -195,6 +198,7 @@ describe('configuration', () => {
       target: p.target,
       minCompress: p.minCompress,
       summaryBudgetMax: p.summaryBudgetMax,
+      manifestRenderBudget: 8_000,
       tailTokens: p.tailTokens,
     })
     const fixed = resolveConfig({
@@ -213,6 +217,7 @@ describe('configuration', () => {
       target: 10_000,
       minCompress: 15_000,
       summaryBudgetMax: 1_000,
+      manifestRenderBudget: 8_000,
       tailTokens: 1_000,
     })
     const mixed = resolveConfig({
@@ -224,6 +229,13 @@ describe('configuration', () => {
       l3Unit: 'percent',
     })
     expect(paramsFor(mixed, 200_000)).toMatchObject({ l1: 40_000, l2: 100_000, l3: 160_000 })
+  })
+
+  it('reads the manifest render budget as an absolute token count', () => {
+    const resolved = resolveConfig({ manifestRenderBudget: 20_000 })
+    expect(resolved.manifestRenderBudget).toBe(20_000)
+    expect(paramsFor(resolved, 1_000).manifestRenderBudget).toBe(20_000)
+    expect(paramsFor(resolved, undefined).manifestRenderBudget).toBe(20_000)
   })
 
   it('caps L3 at 80% of the live window and keeps the lower lines ordered', () => {
