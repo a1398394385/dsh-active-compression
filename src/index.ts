@@ -25,6 +25,7 @@ import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
 import {
   ACC_MAX_FORCED_FAILURES,
+  cancelForcedBelowActivation,
   decideNotices,
   runtimeOf,
   takeSnapshot,
@@ -222,6 +223,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       state = fold.stateOf(session)
     }
 
+    // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
+    const snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+    cancelForcedBelowActivation(snapshot, runtime)
+
     if (runtime.compressedThisStep) {
       runtime.compressedThisStep = false
       runtime.failures = 0
@@ -240,7 +245,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       runtime.forced = true
     }
 
-    const snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
     const texts = decideNotices(snapshot, runtime)
     if (texts.length === 0) return decision
     // 提示排在决定里的全部消息之后，由 agent 循环统一落盘：它出现在本轮真实用户输入之后。

@@ -321,6 +321,24 @@ describe('escalation', () => {
     expect(compressionsOf(agent.session)).toMatchObject([{ method: 'strong', depth: 1 }])
   })
 
+  it('cancels a pending forced round when the context has fallen back below L1', async () => {
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc([recorder(seen), recorder(seen)], {
+      config: Object.assign({}, ACTIVE, { l1: 50 }),
+      compaction: { thresholdRatio: 0.99, headroomTokens: 1 },
+    })
+    const agent = await h.agent('forced-low')
+    await h.say(agent, 'hello')
+    const runtime = runtimeOf(agent.session)
+    Object.assign(runtime, { forced: true, failures: 2, ultimatumShown: true })
+    await h.say(agent, 'small again')
+
+    expect(runtime).toMatchObject({ forced: false, failures: 0, ultimatumShown: false, fallback: false })
+    expect(hintsOf(agent.session)).toEqual([])
+    expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
+    expect(seen).toHaveLength(2)
+  })
+
   it('hands over to compaction-basic at idle once three forced rounds fail', async () => {
     const seen: GenerateOptions[] = []
     const h = await mountAcc([

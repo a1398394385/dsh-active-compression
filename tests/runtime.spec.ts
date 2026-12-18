@@ -252,6 +252,13 @@ describe('decideNotices', () => {
     expect(runtime.manifest.consumed).toBe(false)
   })
 
+  it('clears a forced round and its failure streak once the total is back at or below L1', () => {
+    const { snapshot, runtime } = fixture()
+    Object.assign(runtime, { forced: true, failures: 2, ultimatumShown: true, milestone: 3 })
+    expect(decideNotices(atTotal(snapshot, p.l1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ forced: false, failures: 0, ultimatumShown: false, milestone: 0 })
+  })
+
 })
 
 describe('compressContext', () => {
@@ -394,11 +401,12 @@ describe('compressContext', () => {
 
   it('allows an undersized fold with a warning at L2, but not as success at L3', () => {
     const low = fixture({ minCompress: 2_000 })
-    armed(low.snapshot, low.runtime)
+    const lowSnapshot = atTotal(low.snapshot, p.l2 + 1)
+    armed(lowSnapshot, low.runtime)
     const warned = compressResult.parse(JSON.parse(compressContext(
       low.session,
       low.fold,
-      { ...low.snapshot, plan: { tier: 'L2', method: 'normal', pendingStrong: false } },
+      lowSnapshot,
       low.runtime,
       LISTED.slice(0, 1),
       'folded',
@@ -408,12 +416,13 @@ describe('compressContext', () => {
     expect(low.runtime.compressedThisStep).toBe(false)
 
     const high = fixture({ minCompress: 2_000 })
-    armed(high.snapshot, high.runtime)
+    const highSnapshot = atTotal(high.snapshot, p.l3 + 1)
+    armed(highSnapshot, high.runtime)
     high.runtime.forced = true
     const final = compressResult.parse(JSON.parse(compressContext(
       high.session,
       high.fold,
-      { ...high.snapshot, plan: { tier: 'L3', method: 'strong', pendingStrong: false } },
+      highSnapshot,
       high.runtime,
       LISTED.slice(0, 1),
       'folded',
@@ -422,6 +431,42 @@ describe('compressContext', () => {
     expect(final).toMatchObject({ countedAsSuccess: false, method: 'strong' })
     expect(final).not.toHaveProperty('warning')
     expect(high.runtime.forced).toBe(true)
+  })
+
+  it('counts a full-manifest fold as success when the manifest itself is under minCompress', () => {
+    const manifestTokens = freshManifest(fixture().snapshot).blocks.reduce((sum, block) => sum + block.tokens, 0)
+    const current = fixture({ minCompress: manifestTokens * 2 })
+    const snapshot = atTotal(current.snapshot, p.l3 + 1)
+    armed(snapshot, current.runtime)
+    current.runtime.forced = true
+    const final = compressResult.parse(JSON.parse(compressContext(
+      current.session,
+      current.fold,
+      snapshot,
+      current.runtime,
+      [],
+      'folded',
+      true,
+    )))
+    expect(final).toMatchObject({ countedAsSuccess: true, method: 'strong', tier: 'L2' })
+    expect(current.runtime.forced).toBe(false)
+  })
+
+  it('counts a fold that drops the total to tier none as success even under minCompress', () => {
+    const current = fixture({ l1: 1.5, l2: 4, l3: 5, minCompress: 1_500 })
+    armed(current.snapshot, current.runtime)
+    Object.assign(current.runtime, { forced: true, failures: 2, ultimatumShown: true })
+    const final = compressResult.parse(JSON.parse(compressContext(
+      current.session,
+      current.fold,
+      current.snapshot,
+      current.runtime,
+      LISTED.slice(0, 1),
+      'folded',
+      true,
+    )))
+    expect(final).toMatchObject({ countedAsSuccess: true, tier: 'none' })
+    expect(current.runtime).toMatchObject({ forced: false, failures: 0, ultimatumShown: false })
   })
 
   it('allows a pure strong reset that folds the frozen prefix', () => {

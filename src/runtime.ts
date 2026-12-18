@@ -310,7 +310,12 @@ export function compressContext(
   runtime.hintCount = 0
   runtime.lastStatusTokens = null
   const reclaimedTokens = plan.compressedTokens + plan.supersededTokens
-  const countedAsSuccess = reclaimedTokens >= params.minCompress
+  const projectedAfter = plan.data.tokensAfter
+  const afterTier = computeTier(projectedAfter, params)
+  const manifestTokens = manifest.blocks.reduce((sum, block) => sum + block.tokens, 0)
+  // 渲染预算可能让整张清单都不到 minCompress；压后回到激活线以下也不必再压。
+  const countedAsSuccess = reclaimedTokens >= Math.min(params.minCompress, manifestTokens)
+    || afterTier === 'none'
   if (countedAsSuccess) {
     runtime.compressedThisStep = true
     runtime.failures = 0
@@ -319,7 +324,6 @@ export function compressContext(
     runtime.forced = false
     runtime.ultimatumShown = false
   }
-  const projectedAfter = plan.data.tokensAfter
   return JSON.stringify({
     ok: true,
     method,
@@ -327,12 +331,24 @@ export function compressContext(
     compressed: { blocks: plan.compressed.length, tokens: plan.compressedTokens },
     kept: { blocks: kept.length, tokens: keptTokens },
     projectedTokensAfter: projectedAfter,
-    tier: computeTier(projectedAfter, params),
+    tier: afterTier,
     countedAsSuccess,
     ...(!countedAsSuccess && snapshot.plan.tier === 'L2'
       ? { warning: `compressed ${reclaimedTokens} tokens is under minCompress ${params.minCompress}; allowed with warning at L2 tier.` }
       : {}),
   })
+}
+
+/**
+ * 上下文已回落到激活线以下时，撤销尚未执行的强制轮并清空它的失败游标。
+ * @param snapshot - 本轮快照。
+ * @param runtime - 会话运行态。
+ */
+export function cancelForcedBelowActivation(snapshot: AccSnapshot, runtime: AccRuntime): void {
+  if (snapshot.plan.tier !== 'none') return
+  runtime.forced = false
+  runtime.failures = 0
+  runtime.ultimatumShown = false
 }
 
 /**
@@ -343,6 +359,7 @@ export function compressContext(
  */
 export function decideNotices(snapshot: AccSnapshot, runtime: AccRuntime): string[] {
   const { params, total } = snapshot
+  cancelForcedBelowActivation(snapshot, runtime)
   const fields = statusFields(snapshot)
   let texts: string[] = []
   if (runtime.forced) {
