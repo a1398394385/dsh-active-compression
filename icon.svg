@@ -1,0 +1,18 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="7" y="6.5" width="22" height="8.5" rx="2.5" fill="url(#acc-compress-blue)" />
+  <rect x="7" y="21" width="22" height="8.5" rx="2.5" fill="url(#acc-compress-blue)" fill-opacity="0.9" />
+  <path d="M14.8 9.6L18 12.6L21.2 9.6" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M14.8 26.4L18 23.4L21.2 26.4" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="8.5" y="16.3" width="12.5" height="3.4" rx="1.7" fill="url(#acc-compress-core)" />
+  <rect x="22.5" y="16.3" width="5" height="3.4" rx="1.7" fill="#45E7A4" />
+  <defs>
+    <linearGradient id="acc-compress-blue" x1="8" y1="6.5" x2="28" y2="29.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69B9FF" />
+      <stop offset="1" stop-color="#324DE2" />
+    </linearGradient>
+    <linearGradient id="acc-compress-core" x1="8.5" y1="18" x2="27.5" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#51CFDB" />
+      <stop offset="1" stop-color="#108792" />
+    </linearGradient>
+  </defs>
+</svg>

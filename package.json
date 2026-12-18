@@ -2,6 +2,7 @@
   "name": "dsh-active-compression",
   "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
   "version": "0.5.1",
+  "icon": "./icon.svg",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,11 +36,13 @@
       "types": "./lib/types/types.d.ts"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
+    "icon.svg",
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
