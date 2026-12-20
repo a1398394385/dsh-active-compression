@@ -111,7 +111,7 @@ Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
 - 展示逐次压缩记录：有实测 `promptDropTokens` 时完全不显示估算净释放或估算压缩后值，区间后值按 `tokensBefore − promptDropTokens` 折算，降幅按 `promptDropTokens / tokensBefore` 计算并以负百分比 `−xx.x%` 显示，实测值以小号绿色 `↓` 展示；只有实测缺失时才回退 `≈−` 估算，回退百分比同样带负号。另列出折叠 / 保留块、摘要 tok、重读、缓存保持率。
 - 后台预热并约每 10 秒刷新共享缓存，打开弹窗直接读取缓存；手动刷新会强制读取最新 `overview()`。
 - 展示当前会话专属 Markdown 检查点的大小、精确字节与更新时间。已落盘时只提供“直接打开”“打开文件夹”两个图标按钮，不暴露文件名或路径；未落盘时不显示路径。
-- 采用 DSH 次级默认字号与宿主字体，正向绿色统一 `#4B9D6E`；支持亮 / 暗主题变量、中英文和窄屏。
+- 采用 DSH 次级默认字号与宿主字体；正向绿色随宿主主题切换：亮色 `#4B9D6E`、暗色 `#7ED2A9`（依据 `body[data-ds-dark-theme]`）；支持中英文和窄屏。
 
 设置页“ACC 压缩 → 计量与作用域”的 **覆盖 DSH 官方挂件**（`overrideOfficialDock`，默认开启）位于“思考块模式”上方。开启时用 ACC 挂件替换并隐藏 DSH 内置上下文挂件；关闭时 ACC 挂件不渲染，恢复官方挂件。该配置同样可在 `cordis.patch.yml` 的 `active-compression.config.overrideOfficialDock` 中设置。
 
