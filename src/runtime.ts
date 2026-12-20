@@ -25,9 +25,47 @@ import {
 } from './plan.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { blockId, planWrites } from './surface-writes.ts'
+import { archiveToolText, openTombstoneStore } from './tombstone.ts'
+import { buildMicroCard, chooseMicroCandidate, evaluateMicroEconomics, microAboveTokens } from './micro.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
+
+/** 小于该字符数的工具结果留在 ACC 普通残桩里，不值得为墓碑付出账本与元数据开销。 */
+export const ACC_ARCHIVE_MIN_CHARS = 512
+
+/** 建立本次压缩的“工具结果 seq → 无损墓碑文本”映射；失败时抛错，由调用方阻止本次提交。 */
+function archiveTargetTools(
+  session: Session,
+  view: AccView,
+  compressed: ReadonlySet<string>,
+  strong: boolean,
+): Map<number, string> {
+  const out = new Map<number, string>()
+  const callNames = new Map<string, string>()
+  for (const entry of view.entries) {
+    if (entry.message.role !== 'assistant') continue
+    for (const block of entry.message.content) {
+      if (block.type === 'tool-call') callNames.set(block.id, block.name)
+    }
+  }
+  const store = openTombstoneStore()
+  for (const [index, entry] of view.entries.entries()) {
+    if (entry.message.role !== 'tool') continue
+    const targeted = entry.blocks.some(block => compressed.has(blockId(block.ref.seq, block.ref.part)))
+    if (!targeted && !(strong && index <= view.zoneEdge)) continue
+    const text = entry.message.content.map(block => block.type === 'text' ? block.text : '').join('')
+    if (text.length < ACC_ARCHIVE_MIN_CHARS) continue
+    const archived = archiveToolText(store, {
+      sessionId: session.header.id,
+      tool: callNames.get(entry.message.toolCallId) ?? 'tool',
+      callId: entry.message.toolCallId,
+      text,
+    })
+    if (archived.tomb.length < text.length) out.set(entry.node.seq, archived.tomb)
+  }
+  return out
+}
 
 /** 当轮清单：`context_status` 最近一次返回的候选块。 */
 export interface AccManifestState {
@@ -63,6 +101,10 @@ export interface AccRuntime {
   compressedThisStep: boolean
   /** 写坏是否已报过错，避免每次请求重复报错。 */
   reported: boolean
+  /** 上次小刀切完后的对话 token 估值；null 表示尚未切过或已被模型压缩重置。 */
+  microLastConversationTokens: number | null
+  /** 上次小刀时间戳（毫秒）；仅用于诊断。 */
+  microLastAt: number | null
 }
 
 /** 一次判定用的完整快照。 */
@@ -104,6 +146,8 @@ export function runtimeOf(session: Session): AccRuntime {
       hintCount: 0,
       compressedThisStep: false,
       reported: false,
+      microLastConversationTokens: null,
+      microLastAt: null,
     }
     runtimes.set(session, runtime)
   }
@@ -145,6 +189,78 @@ export function takeSnapshot(
     plan: computeRoundPlan(total, params, { tokens: view.zoneTokens, limitTokens: zoneLimitTokens(window, params) }),
     manifest: renderManifest(view.candidates, pricing, params.manifestRenderBudget),
     projected: Math.max(0, total - candidateTokens + computeSummaryBudget(candidateTokens, 0, params)),
+  }
+}
+
+/**
+ * 自动小刀：在模型请求前，若达到小刀启用区且通过刀长、净收益、缓存回本与增长门槛，
+ * 把一段靠后的旧对话替换为本地确定性提取卡。它不调用模型，也不代替 normal/strong。
+ * @returns 实际切掉时返回块数与净收益；未触发或被成本守卫拦下时返回 null。
+ */
+export function runMicroCut(
+  session: Session,
+  fold: AccFoldState,
+  snapshot: AccSnapshot,
+  runtime: AccRuntime,
+  options: { archive?: boolean } = {},
+): { compressedBlocks: number; compressedTokens: number; cardTokens: number; netGain: number; payback: number | null } | null {
+  if (snapshot.total <= microAboveTokens(snapshot.params.l1)) return null
+  if (runtime.forced || runtime.ultimatumShown || runtime.fallback) return null
+  const view = snapshot.view
+  const conversationTokens = view.entries.reduce((sum, entry) => sum + entry.tokens, 0)
+  const candidate = chooseMicroCandidate(view, view.protectedIndices, conversationTokens)
+  if (candidate === null) return null
+  const body = buildMicroCard(candidate.entries)
+  const cardTokens = pricing.text(body)
+  const verdict = evaluateMicroEconomics({
+    conversationTokens,
+    spanTokens: candidate.spanTokens,
+    cardTokens,
+    prefixTokens: candidate.prefixTokens,
+    lastMicroConversationTokens: runtime.microLastConversationTokens,
+  })
+  if (!verdict.allow) {
+    // 增长不足时保留上次基准；成本不划算则在本次上下文规模上记下已评估，避免每步重复尝试同一刀。
+    if (verdict.reason !== 'growth') runtime.microLastConversationTokens = conversationTokens
+    return null
+  }
+  const compressedSet = new Set(candidate.blocks.map(block => blockId(block.ref.seq, block.ref.part)))
+  let toolStubTexts: ReadonlyMap<number, string> | undefined
+  if (options.archive === true) {
+    try {
+      toolStubTexts = archiveTargetTools(session, view, compressedSet, false)
+    } catch (error: unknown) {
+      throw new AccCompactionError(
+        `acc: could not archive raw tool results before micro cut; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
+        'ACC_ARCHIVE_FAILED',
+        { cause: error },
+      )
+    }
+  }
+  const plan = planWrites(
+    view,
+    fold,
+    candidate.blocks,
+    compressedSet,
+    'micro',
+    false,
+    body,
+    { turn: fold.turn, step: fold.step },
+    snapshot.total,
+    pricing,
+    toolStubTexts,
+  )
+  const record: AccCompressData = { ...plan.data, hints: runtime.hintCount }
+  appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)
+  session.append(plan.inputs)
+  runtime.microLastConversationTokens = Math.max(0, conversationTokens - candidate.spanTokens + plan.data.summaryTokens)
+  runtime.microLastAt = Date.now()
+  return {
+    compressedBlocks: plan.compressed.length,
+    compressedTokens: plan.compressedTokens,
+    cardTokens: plan.data.summaryTokens,
+    netGain: verdict.netGain,
+    payback: verdict.payback,
   }
 }
 
@@ -214,6 +330,7 @@ export function compressContext(
   keep: readonly string[],
   summary: string,
   forced: boolean,
+  options: { archive?: boolean } = {},
 ): string {
   const { params, view } = snapshot
   const manifest = runtime.manifest
@@ -278,6 +395,18 @@ export function compressContext(
   if (compressed.length === 0 && merged === 0) {
     throw new AccCompactionError('Nothing to compress: the manifest minus keep intersects no active block.', 'ACC_NOTHING_TO_COMPRESS')
   }
+  let toolStubTexts: ReadonlyMap<number, string> | undefined
+  if (options.archive === true) {
+    try {
+      toolStubTexts = archiveTargetTools(session, view, new Set(compressed.map(block => blockId(block.ref.seq, block.ref.part))), method === 'strong')
+    } catch (error: unknown) {
+      throw new AccCompactionError(
+        `acc: could not archive raw tool results before compression; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
+        'ACC_ARCHIVE_FAILED',
+        { cause: error },
+      )
+    }
+  }
   const plan = planWrites(
     view,
     fold,
@@ -289,6 +418,7 @@ export function compressContext(
     { turn: fold.turn, step: fold.step },
     snapshot.total,
     pricing,
+    toolStubTexts,
   )
   const record: AccCompressData = {
     ...plan.data,
@@ -323,6 +453,7 @@ export function compressContext(
     runtime.overflowed = false
     runtime.forced = false
     runtime.ultimatumShown = false
+    runtime.microLastConversationTokens = null
   }
   return JSON.stringify({
     ok: true,

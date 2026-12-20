@@ -525,7 +525,7 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(18)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(20)
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('overrideOfficialDock')
     expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')

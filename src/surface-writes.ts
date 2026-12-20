@@ -136,6 +136,7 @@ function removedSpans(
  * @param placement - 写入空节点时使用的 turn 与 step。
  * @param tokensBefore - 压缩前的请求总量。
  * @param pricing - 启发式计价。
+ * @param toolStubTexts - 可选的按 seq 指定的工具结果墓碑文本；缺省使用 ACC 通用残桩。
  * @returns 声明数据、待提交的事件序列与被压块。
  */
 export function planWrites(
@@ -143,12 +144,13 @@ export function planWrites(
   fold: AccFoldState,
   manifest: readonly AccBlock[],
   compressed: ReadonlySet<string>,
-  method: 'normal' | 'strong',
+  method: 'normal' | 'strong' | 'micro',
   forced: boolean,
   body: string,
   placement: { turn: number; step: number },
   tokensBefore: number,
   pricing: AccPricing,
+  toolStubTexts?: ReadonlyMap<number, string>,
 ): AccWritePlan {
   const strong = method === 'strong'
   const targets = new Set(compressed)
@@ -179,7 +181,8 @@ export function planWrites(
       if (block.type !== 'tool-call') return true
       const result = resultsByCall.get(block.id)
       // 没有结果节点的调用（源视图里的配对缺口）没有东西需要留下。
-      return result === undefined || result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      // 有自定义无损墓碑的结果必须留下调用与墓碑（不能整对移除，否则模型看不到账本编号）。
+      return result === undefined || (result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part))) && toolStubTexts?.has(result.node.seq) !== true)
     })
     if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
   }
@@ -216,7 +219,8 @@ export function planWrites(
       // 调用方留下的结果不置空，换成残桩，调用与结果仍然成对；没有调用方的结果
       // （源视图里的配对缺口）没有调用需要配对，照常整节点移除。
       if (dropped.length > 0) {
-        if (removed.has(entry.node.seq) || !knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
+        if (toolStubTexts?.has(entry.node.seq) === true) stubbed.push({ node: entry.node, message: entry.message })
+        else if (removed.has(entry.node.seq) || !knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
         else stubbed.push({ node: entry.node, message: entry.message })
       }
       continue
@@ -248,7 +252,7 @@ export function planWrites(
     '</acc-summary>',
   ].join('\n')
   const summaryTokens = pricing.text(text)
-  const stubTokens = stubbed.length * pricing.text(STUB_RESULT_TEXT)
+  const stubTokens = stubbed.reduce((sum, stub) => sum + pricing.text(toolStubTexts?.get(stub.node.seq) ?? STUB_RESULT_TEXT), 0)
   const data: AccCompressData = {
     hostSeq,
     voidedRanges: spans.map(span => span.range),
@@ -302,7 +306,7 @@ export function planWrites(
         step: rest.step,
         ...(rest.error === null ? {} : { error: errorOf(rest.error) }),
         ...(rest.meta === null ? {} : { meta: rest.meta }),
-        message: deepFreeze({ ...stub.message, content: [{ type: 'text', text: STUB_RESULT_TEXT }] }),
+        message: deepFreeze({ ...stub.message, content: [{ type: 'text', text: toolStubTexts?.get(stub.node.seq) ?? STUB_RESULT_TEXT }] }),
       },
       { surfaceOp: { op: 'replace', startSeq: stub.node.seq, endSeq: stub.node.seq }, sourceEventSeqs: [stub.node.seq] },
     ])

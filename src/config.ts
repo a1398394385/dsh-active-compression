@@ -18,6 +18,10 @@ import {
 export interface Config {
   /** Whether the ACC composer dock replaces DSH's built-in context meter. */
   overrideOfficialDock?: boolean
+  /** Archive raw tool results to the local ledger before ACC folds them (lossless tombstone). */
+  losslessToolArchive?: boolean
+  /** Automatic cost-guarded micro cuts of old dialogue chunks (the small-knife layer). */
+  microCut?: boolean
   /**
    * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
    * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
@@ -87,6 +91,8 @@ const UNIT = z.union([z.const('fixed'), z.const('percent')])
  */
 export const Config = z.object({
   overrideOfficialDock: z.boolean().default(true).volatile(),
+  losslessToolArchive: z.boolean().default(true).volatile(),
+  microCut: z.boolean().default(true).volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
   l1: z.number().step(1).min(0).volatile(),
@@ -120,6 +126,8 @@ export const Config = z.object({
 export interface ResolvedConfig {
   /** 是否用 ACC 压缩数据挂件覆盖 DSH 官方上下文挂件。 */
   readonly overrideOfficialDock: boolean
+  readonly losslessToolArchive: boolean
+  readonly microCut: boolean
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
   readonly l1Unit: TokenUnit
@@ -172,6 +180,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
   }
   return Object.freeze({
     overrideOfficialDock: config.overrideOfficialDock ?? true,
+    losslessToolArchive: config.losslessToolArchive ?? true,
+    microCut: config.microCut ?? true,
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),
     l1Unit: config.l1Unit ?? 'percent',

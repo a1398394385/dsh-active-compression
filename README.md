@@ -107,7 +107,7 @@ https://github.com/a1398394385/dsh-active-compression
 
 Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
 
-- 展示当前会话的上下文占比、实测优先的累计释放、压缩次数、普通 / 强力 / 强制分布与平均摘要大小。
+- 展示当前会话的上下文占比、实测优先的累计释放、压缩次数、普通 / 强力 / 强制 / 小刀分布与平均摘要大小。
 - 展示逐次压缩记录：有实测 `promptDropTokens` 时完全不显示估算净释放或估算压缩后值，区间后值按 `tokensBefore − promptDropTokens` 折算，降幅按 `promptDropTokens / tokensBefore` 计算并以负百分比 `−xx.x%` 显示，实测值以小号绿色 `↓` 展示；只有实测缺失时才回退 `≈−` 估算，回退百分比同样带负号。另列出折叠 / 保留块、摘要 tok、重读、缓存保持率。
 - 后台预热并约每 10 秒刷新共享缓存，打开弹窗直接读取缓存；手动刷新会强制读取最新 `overview()`。
 - 展示当前会话专属 Markdown 检查点的大小、精确字节与更新时间。已落盘时只提供“直接打开”“打开文件夹”两个图标按钮，不暴露文件名或路径；未落盘时不显示路径。
@@ -116,6 +116,27 @@ Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
 设置页“ACC 压缩 → 计量与作用域”的 **覆盖 DSH 官方挂件**（`overrideOfficialDock`，默认开启）位于“思考块模式”上方。开启时用 ACC 挂件替换并隐藏 DSH 内置上下文挂件；关闭时 ACC 挂件不渲染，恢复官方挂件。该配置同样可在 `cordis.patch.yml` 的 `active-compression.config.overrideOfficialDock` 中设置。
 
 挂件源码位于 `src/client/acc-dock.ts`；检查点元数据与系统打开动作由 `src/dock-host.ts` 通过受信任的同源路由提供，Host 只 `stat` 会话专属文件，不读取或返回 Markdown 正文。
+
+## 三层上下文压缩
+
+ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
+
+1. **无损工具归档（`losslessToolArchive`，默认开启）**
+   - `compress_context` 折叠工具结果前，把长度 ≥512 字符的原始工具文本用 zstd 写入本地 SQLite 账本；surface 上保留调用并留下 `[已归档] #id tool … sha256:…` 墓碑。
+   - 账本 schema、墓碑格式与 `context-tomb-stone` 兼容；默认位于 `%LOCALAPPDATA%\context-tomb-stone\ledger.sqlite`，可用 `ACC_TOMBSTONE_DB` 或 `ACC_TOMBSTONE_HOME` 改位置，外部 `ctm list/show` 可读取。
+   - 新增只读工具 `read_archived_tool(id)`：仅能取回当前会话的归档原文。它不压缩、不重写历史；强制轮仍只允许 `compress_context`。
+   - 归档写入失败时本次压缩在提交前失败（`ACC_ARCHIVE_FAILED`），不会静默丢弃工具原文。
+   - 源码 `src/tombstone.ts`，最小归档实现来自 MIT 许可的 context-tomb-stone。
+2. **自动小刀（`microCut`，默认开启）**
+   - 在上下文超过 `max(24k, l1×45%)`（1M 窗口默认约 180k）且未到 L3 时，由 Host 自动把靠后的 8k–32k 旧对话段替换为一张本地确定性提取卡；不调用模型。
+   - 卡片刻意有损：优先保留用户约束、决定、报错、路径、命令、数字事实与待办，并受 3200 字符预算限制。
+   - 成本守卫吸收 `dsh-live-compact-x`：至少 8k 净收益；缓存重写回本 ≤8 个模型请求（命中价按 0.1× 计）；两次小刀之间至少新增 30k 对话 token；只切受保护尾部之前、最后一个摘要之后的连续旧块。
+   - 小刀记录为 `method: "micro"`，不增加普通/强力/强制计数，也不代替模型在 normal/strong/forced `compress_context` 前写会话检查点。它使用 `acc/compress` 同一写入组与投影，后续 normal/strong 可继续整理。
+   - 源码 `src/micro.ts` 与 `src/runtime.ts::runMicroCut`。
+3. **模型 normal/strong/forced 摘要**
+   - 保持原有语义压缩与检查点规则。若同时存在 CTM 独立插件，应先让工具结果墓碑化再做摘要；ACC 自身的归档步骤已内置这一顺序。
+
+两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
 
 ## License
 

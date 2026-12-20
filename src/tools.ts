@@ -15,6 +15,7 @@ import { AccCompactionError } from './error.ts'
 import { currentRoute } from './measure.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, type AccSnapshot } from './runtime.ts'
+import { readArchivedTool } from './tombstone.ts'
 
 const STATUS_DESCRIPTION
   = `Check the ACC context dashboard and fetch the current compression manifest (context management).
@@ -50,6 +51,11 @@ Call context_status first: its manifest lists this round's compressible blocks a
   Unresolved issues recorded in the summary must be consistent with the remaining actions — never state an open problem and then propose to finish (summary self-consistency).
 
 One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep. A good habit: check context_status and compress after finishing a stage of work, before the context grows large.`
+
+const ARCHIVE_GET_DESCRIPTION
+  = `Read back a raw tool result archived by ACC's lossless tombstone ledger (context management).
+
+When ACC folds a large tool result, its visible context may contain a marker like [已归档] #123 bash — 关键：… · sha256:… . The original text was compressed into the local ledger before folding and can be retrieved verbatim with this tool using id 123. Only archives belonging to the current session are readable. This is a read-only retrieval: it does not compress, rewrite history or replace the mandatory checkpoint before compress_context.`
 
 /** 一次工具调用所在的会话事实。 */
 interface ToolScope {
@@ -123,7 +129,7 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
 function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: string[]; summary: string }): string {
   const { session, fold, runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
-  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced)
+  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced, { archive: deps.config.losslessToolArchive })
 }
 
 /**
@@ -131,7 +137,7 @@ function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: stri
  * @param deps - 工具依赖。
  * @returns 两个工具定义。
  */
-export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefinition] {
+export function createAccTools(deps: AccToolDeps): ToolDefinition[] {
   const status = defineTool({
     name: 'context_status',
     description: STATUS_DESCRIPTION,
@@ -164,5 +170,25 @@ export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefiniti
     },
     execute: (args, exec) => Promise.resolve(runCompress(exec, deps, args)),
   })
-  return [status, compress]
+  const readArchive = defineTool({
+    name: 'read_archived_tool',
+    description: ARCHIVE_GET_DESCRIPTION,
+    parameters: {
+      id: { type: 'integer', required: true, description: 'Ledger id from the [已归档] #id tombstone.' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    execute: (args, exec) => Promise.resolve((() => {
+      const session = exec.agent?.session
+      if (session === undefined) throw new ToolContextUnavailableError('ACC tools require a calling agent (exec.agent was undefined)')
+      const archived = readArchivedTool(args.id)
+      if (archived === null || archived.sessionId !== session.header.id) {
+        throw new AccCompactionError(`No archived tool result #${args.id} exists for this session.`, 'ACC_ARCHIVE_NOT_FOUND')
+      }
+      return archived.text
+    })()),
+  })
+  return deps.config.losslessToolArchive ? [status, compress, readArchive] : [status, compress]
 }

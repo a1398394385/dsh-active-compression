@@ -29,6 +29,7 @@ import {
   cancelForcedBelowActivation,
   decideNotices,
   runtimeOf,
+  runMicroCut,
   takeSnapshot,
   type AccRuntime,
 } from './runtime.ts'
@@ -225,8 +226,22 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
 
     // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
-    const snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+    let snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
     cancelForcedBelowActivation(snapshot, runtime)
+
+    // 第二层：自动小刀。只在非强制/非通牒阶段、成本守卫允许时切一段旧对话。
+    if (resolved.microCut && !runtime.forced && !runtime.ultimatumShown && snapshot.total <= snapshot.params.l3) {
+      try {
+        const cut = runMicroCut(session, state, snapshot, runtime, { archive: resolved.losslessToolArchive })
+        if (cut !== null) {
+          state = fold.stateOf(session)
+          snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+          cancelForcedBelowActivation(snapshot, runtime)
+        }
+      } catch (error: unknown) {
+        ctx.logger.warn(`active-compression: micro cut skipped for session ${session.header.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
 
     if (runtime.compressedThisStep) {
       runtime.compressedThisStep = false

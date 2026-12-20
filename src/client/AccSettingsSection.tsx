@@ -465,7 +465,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                     </span>
                     <span className={css.historyLine}>
                       <Tag tone={row.method === 'strong' ? 'warning' : 'neutral'}>
-                        {t(row.method === 'strong' ? 'methodStrong' : 'methodNormal')}
+                          {t(row.method === 'strong' ? 'methodStrong' : row.method === 'micro' ? 'methodMicro' : 'methodNormal')}
                       </Tag>
                       {row.forced ? <Tag tone="info">{t('tagForced')}</Tag> : null}
                       {row.degradedAppend ? <Tag tone="quiet">{t('tagDegraded')}</Tag> : null}

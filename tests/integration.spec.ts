@@ -379,9 +379,9 @@ describe('escalation', () => {
     const h = await mountAcc(Array.from({ length: 20 }, () => script), {
       config: Object.assign({}, ACTIVE, { l2: 1, l3: 100 }),
       compaction: { thresholdRatio: 0.2, headroomTokens: 1, retainRatio: 0.001 },
-      // 列图例与常驻 ACC 提示都会抬高压缩后的基础占用；20K 窗口的 20% 压力线留出余量，
+      // 列图例、常驻 ACC 提示与归档/小刀说明都会抬高压缩后的基础占用；22K 窗口的 20% 压力线留出余量，
       // 同时仍低于压缩前带大段用户输入的请求总量，确保原生兜底确实被触发。
-      contextWindow: 20_000,
+      contextWindow: 22_000,
     })
     const agent = await h.agent('fallback-low')
     await h.say(agent, bulk('PROMPT_A ', 2_000))

@@ -49,10 +49,10 @@ const CSS = [
   ".ctx-hero-side{text-align:right;flex:none;padding-left:11px;border-left:1px solid rgba(82,199,184,.16)}",
   ".ctx-hero-side b{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600}",
   ".ctx-hero-side span{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;font-weight:400;line-height:inherit}",
-  ".ctx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}",
-  ".ctx-kpi{min-width:0;padding:7px 7px 6px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
+  ".ctx-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-bottom:12px}",
+  ".ctx-kpi{min-width:0;padding:7px 5px 6px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
   ".ctx-kpi-v{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-  ".ctx-kpi-l{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;line-height:inherit;margin-top:1px;white-space:nowrap}",
+  ".ctx-kpi-l{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;line-height:inherit;margin-top:1px;white-space:normal;overflow-wrap:anywhere}",
   ".ctx-kpi-v.is-strong{color:#efb260}.ctx-kpi-v.is-forced{color:#f2838b}",
   ".ctx-sep{height:1px;margin:12px 0 10px;background:var(--dsw-alias-border-l2,rgba(140,155,185,.18))}",
   ".ctx-subhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:7px}",
@@ -68,6 +68,8 @@ const CSS = [
   ".ctx-tag-normal{color:#79c3f5;background:rgba(90,174,232,.13)}",
   ".ctx-tag-strong{color:#f0b56a;background:rgba(232,167,85,.14)}",
   ".ctx-tag-forced{color:#f68d96;background:rgba(240,113,120,.13)}",
+  ".ctx-tag-micro{color:#4B9D6E;background:rgba(75,157,110,.11)}",
+  "body[data-ds-dark-theme] .ctx-tag-micro{color:#7ED2A9}",
   ".ctx-tag-degraded{color:#c1a5ef;background:rgba(155,123,232,.13)}",
   ".ctx-time{color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;white-space:nowrap}",
   ".ctx-entry-main{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}",
@@ -134,6 +136,7 @@ const zh = {
   "ctx.kpiNormal": "普通",
   "ctx.kpiStrong": "强力",
   "ctx.kpiForced": "强制",
+  "ctx.kpiMicro": "小刀",
   "ctx.kpiSummary": "平均摘要",
   "ctx.historyTitle": "压缩记录",
   "ctx.historyMeta": "{count} 次 · 折叠 {blocks} 块",
@@ -147,6 +150,7 @@ const zh = {
   "ctx.retry": "重试",
   "ctx.methodNormal": "普通",
   "ctx.methodStrong": "强力",
+  "ctx.methodMicro": "小刀",
   "ctx.tagForced": "强制",
   "ctx.tagDegraded": "降级",
   "ctx.metaFolded": "折叠 {n} 块",
@@ -210,6 +214,7 @@ const en = {
   "ctx.kpiNormal": "Normal",
   "ctx.kpiStrong": "Strong",
   "ctx.kpiForced": "Forced",
+  "ctx.kpiMicro": "Micro",
   "ctx.kpiSummary": "Avg summary",
   "ctx.historyTitle": "Compression history",
   "ctx.historyMeta": "{count} runs · {blocks} blocks",
@@ -223,6 +228,7 @@ const en = {
   "ctx.retry": "Retry",
   "ctx.methodNormal": "Normal",
   "ctx.methodStrong": "Strong",
+  "ctx.methodMicro": "Micro",
   "ctx.tagForced": "Forced",
   "ctx.tagDegraded": "Degraded",
   "ctx.metaFolded": "{n} folded",
@@ -341,10 +347,10 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
 
     function summarizeRows(rows) {
       const list = Array.isArray(rows) ? rows : [];
-      let normal = 0, strong = 0, forced = 0, degraded = 0;
+      let normal = 0, strong = 0, forced = 0, micro = 0, degraded = 0;
       let savedTokens = 0, foldedBlocks = 0, summaryTokens = 0, avoidedTokens = 0, pageFaults = 0;
       for (const row of list) {
-        if (row?.method === "strong") strong += 1; else normal += 1;
+        if (row?.method === "strong") strong += 1; else if (row?.method === "micro") micro += 1; else normal += 1;
         if (row?.forced === true) forced += 1;
         if (row?.degradedAppend === true) degraded += 1;
         savedTokens += Math.max(0, num(row?.savedTokens));
@@ -354,7 +360,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
         pageFaults += Math.max(0, num(row?.pageFaults));
       }
       return {
-        count: list.length, normal, strong, forced, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults,
+        count: list.length, normal, strong, forced, micro, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults,
         averageSummaryTokens: list.length === 0 ? 0 : Math.round(summaryTokens / list.length),
       };
     }
@@ -470,6 +476,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
 
     function HistoryEntry({ row, t }) {
       const strong = row.method === "strong";
+      const micro = row.method === "micro";
       const saved = Math.max(0, num(row.savedTokens));
       const pct = reductionPercent(row);
       const cache = fmtPercent(row.prefixRetention, 1);
@@ -481,7 +488,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       return h("div", { className: "ctx-entry", "data-method": strong ? "strong" : "normal" },
         h("div", { className: "ctx-entry-top" },
           h("div", { className: "ctx-tags" },
-            h("span", { className: "ctx-tag " + (strong ? "ctx-tag-strong" : "ctx-tag-normal") }, tr(t, strong ? "ctx.methodStrong" : "ctx.methodNormal")),
+            h("span", { className: "ctx-tag " + (strong ? "ctx-tag-strong" : micro ? "ctx-tag-micro" : "ctx-tag-normal") }, tr(t, strong ? "ctx.methodStrong" : micro ? "ctx.methodMicro" : "ctx.methodNormal")),
             row.forced === true && h("span", { className: "ctx-tag ctx-tag-forced" }, tr(t, "ctx.tagForced")),
             row.degradedAppend === true && h("span", { className: "ctx-tag ctx-tag-degraded" }, tr(t, "ctx.tagDegraded")),
           ),
@@ -697,6 +704,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.normal)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiNormal"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v is-strong" }, String(summary.strong)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiStrong"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" + (summary.forced > 0 ? " is-forced" : "") }, String(summary.forced)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiForced"))),
+            h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.micro)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiMicro"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, fmtTokens(summary.averageSummaryTokens), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitToken"))), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiSummary"))),
           ),
           h("div", { className: "ctx-sep", "aria-hidden": "true" }),
