@@ -491,8 +491,8 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
             measured && h("span", { className: "ctx-measured", title: tr(t, "ctx.savedMeasuredHint") }, "↓" + fmtTokens(drop)),
           ),
           measured
-            ? h("span", { className: "ctx-saved", title: tr(t, "ctx.savedMeasuredHint") }, pct === null ? null : h("small", null, pct.toFixed(1) + "%"))
-            : h("span", { className: "ctx-saved", title: tr(t, "ctx.savedEstimateHint") }, "≈−" + fmtTokens(saved), pct === null ? null : h("small", null, pct.toFixed(1) + "%")),
+            ? h("span", { className: "ctx-saved", title: tr(t, "ctx.savedMeasuredHint") }, pct === null ? null : h("small", null, "−" + pct.toFixed(1) + "%"))
+            : h("span", { className: "ctx-saved", title: tr(t, "ctx.savedEstimateHint") }, "≈−" + fmtTokens(saved), pct === null ? null : h("small", null, "−" + pct.toFixed(1) + "%")),
         ),
         h("div", { className: "ctx-meta" },
           h("span", { className: "ctx-meta-item" }, tr(t, "ctx.metaFoldedLabel"), " ", String(folded), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitBlock"))),
