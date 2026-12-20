@@ -124,6 +124,8 @@ const zh = {
   "ctx.heroMeasured": "累计实测下降",
   "ctx.heroMixed": "累计释放（实测优先）",
   "ctx.savedEstimateHint": "ACC 估算净释放；实测下降见区间右侧",
+  "ctx.savedMeasuredHint": "按实测下降计算；有实测值时不显示估算",
+  "ctx.rangeMeasuredHint": "压缩前与按实测下降折算的剩余量；不再显示估算的压缩后值",
   "ctx.unitToken": "tok",
   "ctx.heroCount": "压缩次数",
   "ctx.unitTimes": "次",
@@ -198,6 +200,8 @@ const en = {
   "ctx.heroMeasured": "Measured prompt drop",
   "ctx.heroMixed": "Released (measured first)",
   "ctx.savedEstimateHint": "ACC estimated net release; see measured drop beside the range",
+  "ctx.savedMeasuredHint": "Calculated from the measured prompt drop; estimates are hidden when measurement exists",
+  "ctx.rangeMeasuredHint": "Before compression and remaining tokens derived from the measured drop; the estimated after value is hidden",
   "ctx.unitToken": "tok",
   "ctx.heroCount": "Compactions",
   "ctx.unitTimes": "",
@@ -356,7 +360,9 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
     function reductionPercent(row) {
       const before = num(row?.tokensBefore);
       if (before <= 0) return null;
-      return clamp((Math.max(0, num(row.savedTokens)) / before) * 100, 0, 100);
+      const drop = row?.promptDropTokens;
+      const reduced = drop !== null && drop !== undefined && Number.isFinite(Number(drop)) ? Math.max(0, Number(drop)) : Math.max(0, num(row.savedTokens));
+      return clamp((reduced / before) * 100, 0, 100);
     }
 
     function checkpointModel(checkpoint, now, t) {
@@ -466,6 +472,8 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       const pct = reductionPercent(row);
       const cache = fmtPercent(row.prefixRetention, 1);
       const drop = row.promptDropTokens;
+      const measured = drop !== null && drop !== undefined && Number.isFinite(Number(drop));
+      const after = measured ? Math.max(0, num(row.tokensBefore) - Math.max(0, Number(drop))) : num(row.tokensAfter);
       const folded = Math.round(num(row.compressedCount));
       const kept = Math.round(num(row.keptCount));
       return h("div", { className: "ctx-entry", "data-method": strong ? "strong" : "normal" },
@@ -479,10 +487,12 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
         ),
         h("div", { className: "ctx-entry-main" },
           h("div", { className: "ctx-range-group" },
-            h("span", { className: "ctx-range" }, h("b", null, fmtTokens(row.tokensBefore)), " → ", h("b", null, fmtTokens(row.tokensAfter))),
-            drop !== null && drop !== undefined && h("span", { className: "ctx-measured" }, "↓" + fmtTokens(drop)),
+            h("span", { className: "ctx-range", title: measured ? tr(t, "ctx.rangeMeasuredHint") : undefined }, h("b", null, fmtTokens(row.tokensBefore)), " → ", h("b", null, fmtTokens(after))),
+            measured && h("span", { className: "ctx-measured", title: tr(t, "ctx.savedMeasuredHint") }, "↓" + fmtTokens(drop)),
           ),
-          h("span", { className: "ctx-saved", title: tr(t, "ctx.savedEstimateHint") }, "≈−" + fmtTokens(saved), pct === null ? null : h("small", null, pct.toFixed(1) + "%")),
+          measured
+            ? h("span", { className: "ctx-saved", title: tr(t, "ctx.savedMeasuredHint") }, pct === null ? null : h("small", null, pct.toFixed(1) + "%"))
+            : h("span", { className: "ctx-saved", title: tr(t, "ctx.savedEstimateHint") }, "≈−" + fmtTokens(saved), pct === null ? null : h("small", null, pct.toFixed(1) + "%")),
         ),
         h("div", { className: "ctx-meta" },
           h("span", { className: "ctx-meta-item" }, tr(t, "ctx.metaFoldedLabel"), " ", String(folded), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitBlock"))),
