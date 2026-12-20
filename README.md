@@ -140,6 +140,15 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
 
 两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。Host 每次工具执行/pre-step 都重新解析 volatile 包装，保存后下一次压缩或小刀判定立即生效，无需重启 DSH；`read_archived_tool` 始终保留用于读取既有账本，即使关闭新归档。`context_status` 末尾会附带 `Micro-cut diagnostic`，说明最近一次自动小刀是 below-threshold、blocked、no-candidate、rejected:growth/payback/net-gain 还是 triggered。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
 
+## 第三方代码与版权声明
+
+本项目包含基于以下 MIT 许可开源项目独立改写的部分，完整许可证原文见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：
+
+- **自动小刀策略**（`src/micro.ts`：刀长、净收益、缓存回本、增长门槛、局部提取卡思路）：来自 [Raysnows/dsh-live-compact-x](https://github.com/Raysnows/dsh-live-compact-x)（Copyright (c) 2026 Raysnows）；该项目衍生自 [Tranquillitatis-Lab/dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact)（原作者 MerkyorLynn，Copyright (c) 2026 MerkyorLynn）。
+- **无损工具归档**（`src/tombstone.ts`：最简账本、zstd 原文、墓碑格式与取回兼容）：来自 [Lng-ux/context-tomb-stone](https://github.com/Lng-ux/context-tomb-stone)（Copyright (c) 2026 Lng-ux）。
+
+ACC 自身其余代码同样采用 MIT 许可；上游版权声明仅适用于相应衍生部分。
+
 ## License
 
 MIT

@@ -55,6 +55,7 @@
     "lib/typert.remote-client.js",
     "lib/typert.remote-client.d.ts",
     "lib/typert.remote-client.d.ts.map",
+    "THIRD_PARTY_NOTICES.md",
     "src"
   ],
   "scripts": {

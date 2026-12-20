@@ -1,6 +1,14 @@
+// SPDX-License-Identifier: MIT
 /**
  * ACC 自动小刀（micro cut）：把靠后、受保护尾部之前的一小段旧对话替换为本地确定性提取卡。
  * 策略吸收自 dsh-live-compact-x 的成本守卫：限制刀长、增长门槛、净收益与缓存回本步数。
+ *
+ * Attribution: independently adapted from dsh-live-compact-x
+ * https://github.com/Raysnows/dsh-live-compact-x (MIT), which is a fork of
+ * dsh-live-compact https://github.com/Tranquillitatis-Lab/dsh-live-compact (MIT).
+ * Copyright (c) 2026 MerkyorLynn
+ * Copyright (c) 2026 Raysnows
+ * Full license texts: THIRD_PARTY_NOTICES.md.
  */
 import type { AccBlock, AccEntry, AccView } from './blocks.ts'
 

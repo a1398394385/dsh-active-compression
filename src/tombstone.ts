@@ -1,7 +1,13 @@
-// @ts-nocheck -- minimal lossless archive ported from context-tomb-stone (MIT, Lng-ux), ledger-compatible.
+// @ts-nocheck
+// SPDX-License-Identifier: MIT
 /**
  * ACC 无损工具结果归档：账本 schema、zstd blob 与墓碑格式与 context-tomb-stone 兼容，
  * 因此已有的 `ctm show <id>` / `ctm list` 可直接读取 ACC 归档的内容。
+ *
+ * Attribution: independently adapted from context-tomb-stone
+ * https://github.com/Lng-ux/context-tomb-stone (MIT).
+ * Copyright (c) 2026 Lng-ux
+ * Full license text: THIRD_PARTY_NOTICES.md.
  */
 import fs from 'node:fs'
 import os from 'node:os'
