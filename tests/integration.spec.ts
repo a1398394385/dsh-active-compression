@@ -232,8 +232,11 @@ describe('the model-driven chain', () => {
   })
 
   it('injects one hint when crossing each L2 milestone line, and nothing after', async () => {
+    // 常驻系统提示计入请求 token。用 12K 测试窗口（L3 上限 9600）让三轮分别
+    // 落在 L2 的两个里程碑区间，而不会提前进入 L3。
     const h = await mountAcc([textReply('r1'), textReply('r2'), textReply('r3'), textReply('r4')], {
-      config: Object.assign({}, ACTIVE, { l2: 1, l3: 5, milestoneSteps: 2 }),
+      config: Object.assign({}, ACTIVE, { l2: 1, l3: 12_000, milestoneSteps: 2 }),
+      contextWindow: 12_000,
     })
     const agent = await h.agent('milestones')
     await h.say(agent, bulk('PROMPT_A ', 2_000))
@@ -376,8 +379,9 @@ describe('escalation', () => {
     const h = await mountAcc(Array.from({ length: 20 }, () => script), {
       config: Object.assign({}, ACTIVE, { l2: 1, l3: 100 }),
       compaction: { thresholdRatio: 0.2, headroomTokens: 1, retainRatio: 0.001 },
-      // 列图例会抬高压缩后的基础占用；12K 窗口的 20% 压力线给该用例留出余量。
-      contextWindow: 12_000,
+      // 列图例与常驻 ACC 提示都会抬高压缩后的基础占用；20K 窗口的 20% 压力线留出余量，
+      // 同时仍低于压缩前带大段用户输入的请求总量，确保原生兜底确实被触发。
+      contextWindow: 20_000,
     })
     const agent = await h.agent('fallback-low')
     await h.say(agent, bulk('PROMPT_A ', 2_000))
@@ -549,7 +553,14 @@ describe('invariants', () => {
     const h = await mountAcc([], { config: ACTIVE })
     const agent = await h.agent('budget-prompt')
     const assembly = await h.ctx.systemPrompt.assemble({ agent, scope: agent })
-    expect(assembly.sections.find(section => section.name === 'acc:context-budget')?.text).toBe(ACC_CONTEXT_BUDGET_PROMPT)
+    const sectionText = assembly.sections.find(section => section.name === 'acc:context-budget')?.text
+    expect(sectionText).toBe(ACC_CONTEXT_BUDGET_PROMPT)
+    expect(sectionText).toContain('MANDATORY CHECKPOINT AND RECOVERY RULE')
+    expect(sectionText).toContain('No confirmed checkpoint write, no compression.')
+    expect(sectionText).toContain('.acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md')
+    expect(sectionText).toContain('on the first L2 notice')
+    expect(sectionText).toContain('2,000–4,000 tokens')
+    expect(sectionText).toContain('not automatically part of the next request')
 
     const native = await mountAcc([], { config: ACTIVE, compaction: { auto: true } })
     const nativeAgent = await native.agent('budget-native')

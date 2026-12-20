@@ -66,6 +66,18 @@ describe('renderEphemeral', () => {
       FORCED_POINTER,
     ].join('\n'))
   })
+
+  it('requires a confirmed session-specific checkpoint write in every tier and emergency wording', () => {
+    const checkpoint = '.acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md'
+    for (const tier of ['L1', 'L2', 'L3'] as const) {
+      expect(TIER_INSTRUCTIONS[tier](p)).toContain(checkpoint)
+      expect(TIER_INSTRUCTIONS[tier](p)).toMatch(/MUST|BEFORE|must/)
+    }
+    expect(FORCED_COMPRESSION_INSTRUCTION).toContain(checkpoint)
+    expect(FORCED_COMPRESSION_INSTRUCTION).toContain('session checkpoint is missing or stale')
+    expect(STRONG_ZONE_INSTRUCTION).toContain(checkpoint)
+    expect(PENDING_STRONG_NOTE).toContain(checkpoint)
+  })
 })
 
 describe('renderMilestone', () => {

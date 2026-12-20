@@ -23,26 +23,26 @@ export interface AccStatusFields {
 /** 各档位的固定指令。 */
 export const TIER_INSTRUCTIONS: Record<'L1' | 'L2' | 'L3', (p: AccParams) => string> = {
   L1: () =>
-    'Context total is above the activation line (L1). Continue the current step, including its required validation. At the next settled boundary, apply the CLOSED and SAFE checks using the latest context_status manifest. Compress useful settled or redundant history when safe and feasible. Otherwise, continue the current task and reconsider after a relevant state change.',
+    'Context total is above the activation line (L1). Continue the current step, including its required validation. At the next settled boundary, apply the CLOSED and SAFE checks using the latest context_status manifest. Compress useful settled or redundant history when safe and feasible. Before calling compress_context, you MUST first write or update this session\'s checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md and confirm success as required by the standing checkpoint rule. No confirmed checkpoint write, no compression. Otherwise, continue the current task and reconsider after a relevant state change.',
   L2: p =>
-    `Context total is large (L2). Prioritize compression at the next settled boundary; do not interrupt the current step or its required validation. Apply the CLOSED and SAFE checks using the latest context_status manifest. Compress a safe subset promptly, keeping only listed bN ids that require verbatim content; keep must be at most ${p.target} tokens.
+    `Context total is large (L2). Prioritize compression at the next settled boundary; do not interrupt the current step or its required validation. Apply the CLOSED and SAFE checks using the latest context_status manifest. Compress a safe subset promptly, keeping only listed bN ids that require verbatim content; keep must be at most ${p.target} tokens. At an L2 boundary with more than 1–2 final steps remaining, first create or update this session's checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md as a compact rolling snapshot and confirm the write succeeded before starting another substantive step—even if you are not compressing this turn. Never wait for L3 or a forced round. Before any compress_context call, ensure the checkpoint is current; no confirmed checkpoint write, no compression.
 
 If the task has only 1–2 final steps left (far fewer than the reported breakeven turns), finish directly instead of compressing. If no safe, feasible submission exists, take only the next bounded action of the current task needed to resolve that blocker, or await the required result, then reassess. If neither is possible, report the concrete blocker. Do not start unrelated work, repeatedly poll unchanged status, or repeat an unchanged failed submission. Lack of a new discovery or a unique solution does not justify delay.`,
   L3: () =>
-    'Final notice (L3): context usage is critically high. Pause other work at the earliest safe opportunity and complete compression now. The next turn must complete a successful compression, or the host will force one. Call context_status now, then compress_context with a full summary of the listed blocks you are not keeping.',
+    'Final notice (L3): context usage is critically high. Pause other work at the earliest safe opportunity and complete compression now. The next turn must complete a successful compression, or the host will force one. Before compressing, immediately update this session\'s checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md with all still-needed state and confirm the write succeeded; do not wait for the next forced turn. Then call context_status if needed and compress_context with a full summary of the listed blocks you are not keeping. The summary must name the resolved checkpoint path as the detailed recovery document and state that the checkpoint is current. If this is already a forced round, follow the forced-round checkpoint rule instead.',
 }
 
 /** 待强力说明：压缩区超过限额时附在已有的提示与状态面板上，不单独注入。 */
 export const PENDING_STRONG_NOTE
-  = 'Pending strong: the compression zone is over its budget line — the next compression is a strong one. The whole old compression zone folds into a single new summary block, and any information not written into the new summary is lost.'
+  = 'Pending strong: the compression zone is over its budget line — the next compression is a strong one. The whole old compression zone folds into a single new summary block, and any information not written into the new summary is lost. Before submitting that compression, you MUST first write or update this session\'s checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md and confirm the write succeeded.'
 
 /** 强制轮指令。 */
 export const FORCED_COMPRESSION_INSTRUCTION
-  = 'Forced strong compression: only compress_context is allowed this turn. The host rejects other tool calls. Call compress_context now before any other work.'
+  = 'Forced strong compression: only compress_context is allowed this turn. The host rejects other tool calls. A current session checkpoint at .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md on disk was required before reaching this emergency round: if you already wrote or updated it and confirmed success, call compress_context now. If it is missing or stale, call compress_context with the most accurate summary possible, explicitly state that the session checkpoint is missing or stale, and immediately after compression write or update this session\'s checkpoint before any other work. This emergency recovery is only for an earlier omission and is never a planned path. Never claim a checkpoint is current unless the write was confirmed.'
 
 /** 强力重置说明。 */
 export const STRONG_ZONE_INSTRUCTION
-  = 'Strong compression replaces the entire compression zone with this summary. Include all still-needed information from every old compression-zone summary, as well as the unkept blocks in the current manifest.'
+  = 'Strong compression replaces the entire compression zone with this summary. Include all still-needed information from every old compression-zone summary, as well as the unkept blocks in the current manifest. Before calling compress_context, this session\'s checkpoint .acc-checkpoints/ACC_CHECKPOINT.<DSH_SESSION_ID>.md must be updated on disk with that still-needed information and the write confirmed; the summary must name the resolved checkpoint path and remain consistent with it.'
 
 /**
  * 清单指针：清单本身在 context_status 里，提示只给一行指针。
