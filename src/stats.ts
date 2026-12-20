@@ -388,6 +388,11 @@ export function extractSessionAccRows(
       extraCacheRead,
       extraCacheWrite,
       summaryTokens: record.data.summaryTokens,
+      ...(record.data.archivedToolCount === undefined ? {} : {
+        archivedToolCount: record.data.archivedToolCount,
+        archivedRawBytes: record.data.archivedRawBytes ?? 0,
+        archivedTombBytes: record.data.archivedTombBytes ?? 0,
+      }),
       supersedesCount: record.data.supersedes.length,
     }
   })

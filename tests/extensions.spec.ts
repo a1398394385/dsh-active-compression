@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import type { AccEntry, AccView } from '../src/blocks.ts'
 import { resolveConfig } from '../src/config.ts'
 import { AccCompactionError } from '../src/error.ts'
@@ -65,6 +66,10 @@ describe('lossless tool archive (Plan B)', () => {
     expect(rows[0]?.tool).toBe('bash')
     const restored = readArchivedTool(rows[0]!.id, store)
     expect(restored?.text).toBe(raw)
+    const record = session.snapshotEvents().map(pluginRecordOf).find(item => item?.type === 'plugin:active-compression/compress')
+    expect(record?.data).toMatchObject({ archivedToolCount: 1, archivedRawBytes: Buffer.byteLength(raw, 'utf8'), archivedTombBytes: expect.any(Number) })
+    expect((record?.data as { archivedTombBytes?: number }).archivedTombBytes).toBeGreaterThan(0)
+    expect((record?.data as { archivedTombBytes?: number }).archivedTombBytes!).toBeLessThan(Buffer.byteLength(raw, 'utf8'))
     const toolMessages = session.deriveMessages().filter(message => message.role === 'tool')
     expect(toolMessages.some(message => message.content.some(block => block.type === 'text' && block.text.startsWith(`[已归档] #${rows[0]!.id} bash`)))).toBe(true)
   })

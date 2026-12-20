@@ -40,8 +40,10 @@ function archiveTargetTools(
   view: AccView,
   compressed: ReadonlySet<string>,
   strong: boolean,
-): Map<number, string> {
+): { stubs: Map<number, string>; count: number; rawBytes: number; tombBytes: number } {
   const out = new Map<number, string>()
+  let rawBytes = 0
+  let tombBytes = 0
   const callNames = new Map<string, string>()
   for (const entry of view.entries) {
     if (entry.message.role !== 'assistant') continue
@@ -62,9 +64,13 @@ function archiveTargetTools(
       callId: entry.message.toolCallId,
       text,
     })
-    if (archived.tomb.length < text.length) out.set(entry.node.seq, archived.tomb)
+    if (archived.tomb.length < text.length) {
+      out.set(entry.node.seq, archived.tomb)
+      rawBytes += Buffer.byteLength(text, 'utf8')
+      tombBytes += Buffer.byteLength(archived.tomb, 'utf8')
+    }
   }
-  return out
+  return { stubs: out, count: out.size, rawBytes, tombBytes }
 }
 
 /** 当轮清单：`context_status` 最近一次返回的候选块。 */
@@ -226,9 +232,11 @@ export function runMicroCut(
   }
   const compressedSet = new Set(candidate.blocks.map(block => blockId(block.ref.seq, block.ref.part)))
   let toolStubTexts: ReadonlyMap<number, string> | undefined
+  let archiveBatch: ReturnType<typeof archiveTargetTools> | undefined
   if (options.archive === true) {
     try {
-      toolStubTexts = archiveTargetTools(session, view, compressedSet, false)
+      archiveBatch = archiveTargetTools(session, view, compressedSet, false)
+      toolStubTexts = archiveBatch.stubs
     } catch (error: unknown) {
       throw new AccCompactionError(
         `acc: could not archive raw tool results before micro cut; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
@@ -250,6 +258,11 @@ export function runMicroCut(
     pricing,
     toolStubTexts,
   )
+  if (archiveBatch !== undefined && archiveBatch.count > 0) {
+    plan.data.archivedToolCount = archiveBatch.count
+    plan.data.archivedRawBytes = archiveBatch.rawBytes
+    plan.data.archivedTombBytes = archiveBatch.tombBytes
+  }
   const record: AccCompressData = { ...plan.data, hints: runtime.hintCount }
   appendPluginRecord(session, ACC_COMPRESS_RECORD_TYPE, record)
   session.append(plan.inputs)
@@ -396,9 +409,11 @@ export function compressContext(
     throw new AccCompactionError('Nothing to compress: the manifest minus keep intersects no active block.', 'ACC_NOTHING_TO_COMPRESS')
   }
   let toolStubTexts: ReadonlyMap<number, string> | undefined
+  let archiveBatch: ReturnType<typeof archiveTargetTools> | undefined
   if (options.archive === true) {
     try {
-      toolStubTexts = archiveTargetTools(session, view, new Set(compressed.map(block => blockId(block.ref.seq, block.ref.part))), method === 'strong')
+      archiveBatch = archiveTargetTools(session, view, new Set(compressed.map(block => blockId(block.ref.seq, block.ref.part))), method === 'strong')
+      toolStubTexts = archiveBatch.stubs
     } catch (error: unknown) {
       throw new AccCompactionError(
         `acc: could not archive raw tool results before compression; nothing was folded: ${error instanceof Error ? error.message : String(error)}`,
@@ -420,6 +435,11 @@ export function compressContext(
     pricing,
     toolStubTexts,
   )
+  if (archiveBatch !== undefined && archiveBatch.count > 0) {
+    plan.data.archivedToolCount = archiveBatch.count
+    plan.data.archivedRawBytes = archiveBatch.rawBytes
+    plan.data.archivedTombBytes = archiveBatch.tombBytes
+  }
   const record: AccCompressData = {
     ...plan.data,
     hints: runtime.hintCount,

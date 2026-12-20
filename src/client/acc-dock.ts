@@ -46,14 +46,18 @@ const CSS = [
   ".ctx-hero-label{display:block;color:var(--dsw-alias-label-secondary,#b7bfd0);font-family:inherit;font-size:inherit;line-height:inherit}",
   ".ctx-hero-value{display:flex;align-items:baseline;gap:4px;margin-top:2px;color:var(--ctx-positive,#4B9D6E);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600;letter-spacing:normal}",
   ".ctx-unit{font-family:inherit;font-size:11px;font-weight:400;line-height:inherit;letter-spacing:normal;color:var(--ctx-positive,#4B9D6E)}",
-  ".ctx-hero-side{text-align:right;flex:none;padding-left:11px;border-left:1px solid rgba(82,199,184,.16)}",
+  ".ctx-hero-side{position:relative;text-align:right;flex:none;padding-left:11px;border-left:1px solid rgba(82,199,184,.16)}",
+  ".ctx-count-line{display:flex;align-items:center;justify-content:flex-end;gap:4px}",
+  ".ctx-force-badge{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:none;border-radius:50%;background:rgba(240,113,120,.15);color:#f2838b;font-family:inherit;font-size:11px;font-weight:700;line-height:16px;cursor:help}",
+  ".ctx-force-tip{display:none;position:absolute;right:-2px;top:calc(100% + 8px);z-index:30;width:max-content;max-width:220px;padding:6px 9px;border-radius:8px;background:var(--dsw-specific-menu,#171c28);border:1px solid var(--dsw-alias-border-l3,rgba(140,155,185,.3));box-shadow:0 8px 24px rgba(0,0,0,.28);color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:12px;font-weight:400;line-height:18px;white-space:nowrap;text-align:left;pointer-events:none}",
+  ".ctx-force-badge:hover .ctx-force-tip,.ctx-force-badge:focus-visible .ctx-force-tip{display:block}",
   ".ctx-hero-side b{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600}",
-  ".ctx-hero-side span{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;font-weight:400;line-height:inherit}",
-  ".ctx-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-bottom:12px}",
-  ".ctx-kpi{min-width:0;padding:7px 5px 6px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
+  ".ctx-hero-side > span{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;font-weight:400;line-height:inherit}",
+  ".ctx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}",
+  ".ctx-kpi{min-width:0;padding:7px 7px 6px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 4.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
   ".ctx-kpi-v{display:block;color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;line-height:inherit;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
   ".ctx-kpi-l{display:block;color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;line-height:inherit;margin-top:1px;white-space:normal;overflow-wrap:anywhere}",
-  ".ctx-kpi-v.is-strong{color:#efb260}.ctx-kpi-v.is-forced{color:#f2838b}",
+  ".ctx-kpi-v.is-strong{color:var(--dsw-alias-label-primary,#f0f3fa)}.ctx-kpi-v.is-forced{color:#f2838b}",
   ".ctx-sep{height:1px;margin:12px 0 10px;background:var(--dsw-alias-border-l2,rgba(140,155,185,.18))}",
   ".ctx-subhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:7px}",
   ".ctx-subtitle{color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-size:inherit;font-weight:600}",
@@ -61,16 +65,26 @@ const CSS = [
   ".ctx-history{display:flex;flex-direction:column;gap:6px;max-height:412px;overflow-y:auto;scrollbar-width:thin;padding-right:1px}",
   ".ctx-entry{position:relative;padding:8px 9px 8px 11px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 3.5%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 5%,transparent)}",
   ".ctx-entry::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;border-radius:2px;background:#5aaee8}",
-  ".ctx-entry[data-method=strong]::before{background:#e8a755}",
+  ".ctx-entry[data-method=strong]::before{background:#5aaee8}",
+  ".ctx-entry[data-method=micro]::before{background:var(--ctx-positive,#4B9D6E)}",
   ".ctx-entry-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}",
   ".ctx-tags{display:flex;align-items:center;gap:4px;flex-wrap:wrap}",
   ".ctx-tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;font-family:inherit;font-size:inherit;line-height:inherit;font-weight:500;white-space:nowrap}",
   ".ctx-tag-normal{color:#79c3f5;background:rgba(90,174,232,.13)}",
-  ".ctx-tag-strong{color:#f0b56a;background:rgba(232,167,85,.14)}",
+  ".ctx-tag-strong{color:var(--dsw-alias-label-primary,#f0f3fa);background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 7%,transparent)}",
   ".ctx-tag-forced{color:#f68d96;background:rgba(240,113,120,.13)}",
   ".ctx-tag-micro{color:#4B9D6E;background:rgba(75,157,110,.11)}",
   "body[data-ds-dark-theme] .ctx-tag-micro{color:#7ED2A9}",
   ".ctx-tag-degraded{color:#c1a5ef;background:rgba(155,123,232,.13)}",
+  ".ctx-tag-tomb{color:var(--dsw-alias-label-secondary,#b7bfd0);background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 7%,transparent)}",
+  ".ctx-tomb{display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 9%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 6%,transparent),color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 2%,transparent))}",
+  ".ctx-tomb-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#f0f3fa) 7%,transparent);color:var(--dsw-alias-label-secondary,#b7bfd0)}",
+  ".ctx-tomb-main{flex:1;min-width:0;display:flex;flex-direction:column}",
+  ".ctx-tomb-main b{color:var(--dsw-alias-label-primary,#f0f3fa);font-family:inherit;font-weight:600;line-height:inherit}",
+  ".ctx-tomb-main span{color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;line-height:inherit}",
+  ".ctx-tomb-meta{display:flex;align-items:baseline;gap:4px 7px;flex-wrap:wrap;font-family:inherit;font-weight:400}",
+  ".ctx-tomb-meta strong{color:var(--ctx-positive,#4B9D6E);font-family:inherit;font-weight:600}",
+  ".ctx-tomb-save{flex:none;color:var(--ctx-positive,#4B9D6E);font-family:inherit;font-weight:600;white-space:nowrap}",
   ".ctx-time{color:var(--dsw-alias-label-tertiary,#8b93a7);font-family:inherit;font-size:inherit;white-space:nowrap}",
   ".ctx-entry-main{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}",
   ".ctx-range-group{display:inline-flex;align-items:baseline;gap:6px;min-width:0}",
@@ -128,6 +142,11 @@ const zh = {
   "ctx.heroMeasured": "累计实测下降",
   "ctx.heroMixed": "累计释放（实测优先）",
   "ctx.savedEstimateHint": "ACC 估算净释放；实测下降见区间右侧",
+  "ctx.forceTip": "其中强制压缩 {count} 次",
+  "ctx.tagTomb": "墓碑 {count}",
+  "ctx.tombTitle": "墓碑归档 {count} 条 · 无损可回取",
+  "ctx.tombDetail": "原始 {raw} → 墓碑 {tomb}",
+  "ctx.tombSave": "少占 {size}",
   "ctx.savedMeasuredHint": "按实测下降计算；有实测值时不显示估算",
   "ctx.rangeMeasuredHint": "压缩前与按实测下降折算的剩余量；不再显示估算的压缩后值",
   "ctx.unitToken": "tok",
@@ -206,6 +225,11 @@ const en = {
   "ctx.heroMeasured": "Measured prompt drop",
   "ctx.heroMixed": "Released (measured first)",
   "ctx.savedEstimateHint": "ACC estimated net release; see measured drop beside the range",
+  "ctx.forceTip": "{count} forced compression(s)",
+  "ctx.tagTomb": "Tombstones {count}",
+  "ctx.tombTitle": "Tombstones: {count} · lossless retrieval",
+  "ctx.tombDetail": "{raw} raw → {tomb}",
+  "ctx.tombSave": "saved {size}",
   "ctx.savedMeasuredHint": "Calculated from the measured prompt drop; estimates are hidden when measurement exists",
   "ctx.rangeMeasuredHint": "Before compression and remaining tokens derived from the measured drop; the estimated after value is hidden",
   "ctx.unitToken": "tok",
@@ -349,6 +373,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       const list = Array.isArray(rows) ? rows : [];
       let normal = 0, strong = 0, forced = 0, micro = 0, degraded = 0;
       let savedTokens = 0, foldedBlocks = 0, summaryTokens = 0, avoidedTokens = 0, pageFaults = 0;
+      let archivedTools = 0, archivedRawBytes = 0, archivedTombBytes = 0;
       for (const row of list) {
         if (row?.method === "strong") strong += 1; else if (row?.method === "micro") micro += 1; else normal += 1;
         if (row?.forced === true) forced += 1;
@@ -356,11 +381,14 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
         savedTokens += Math.max(0, num(row?.savedTokens));
         foldedBlocks += Math.max(0, num(row?.compressedCount));
         summaryTokens += Math.max(0, num(row?.summaryTokens));
+        archivedTools += Math.max(0, Math.round(num(row?.archivedToolCount)));
+        archivedRawBytes += Math.max(0, num(row?.archivedRawBytes));
+        archivedTombBytes += Math.max(0, num(row?.archivedTombBytes));
         avoidedTokens += Math.max(0, num(row?.avoidedTokens));
         pageFaults += Math.max(0, num(row?.pageFaults));
       }
       return {
-        count: list.length, normal, strong, forced, micro, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults,
+        count: list.length, normal, strong, forced, micro, degraded, savedTokens, foldedBlocks, avoidedTokens, pageFaults, archivedTools, archivedRawBytes, archivedTombBytes,
         averageSummaryTokens: list.length === 0 ? 0 : Math.round(summaryTokens / list.length),
       };
     }
@@ -474,6 +502,12 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       );
     }
 
+    function TombIcon() {
+      return h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+        h("path", { d: "M7 21V8a5 5 0 0 1 10 0v13M5 21h14M10 11h4M12 9v4" }),
+      );
+    }
+
     function HistoryEntry({ row, t }) {
       const strong = row.method === "strong";
       const micro = row.method === "micro";
@@ -485,11 +519,12 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       const after = measured ? Math.max(0, num(row.tokensBefore) - Math.max(0, Number(drop))) : num(row.tokensAfter);
       const folded = Math.round(num(row.compressedCount));
       const kept = Math.round(num(row.keptCount));
-      return h("div", { className: "ctx-entry", "data-method": strong ? "strong" : "normal" },
+      return h("div", { className: "ctx-entry", "data-method": micro ? "micro" : strong ? "strong" : "normal" },
         h("div", { className: "ctx-entry-top" },
           h("div", { className: "ctx-tags" },
             h("span", { className: "ctx-tag " + (strong ? "ctx-tag-strong" : micro ? "ctx-tag-micro" : "ctx-tag-normal") }, tr(t, strong ? "ctx.methodStrong" : micro ? "ctx.methodMicro" : "ctx.methodNormal")),
             row.forced === true && h("span", { className: "ctx-tag ctx-tag-forced" }, tr(t, "ctx.tagForced")),
+            num(row.archivedToolCount) > 0 && h("span", { className: "ctx-tag ctx-tag-tomb" }, tr(t, "ctx.tagTomb", { count: Math.round(num(row.archivedToolCount)) })),
             row.degradedAppend === true && h("span", { className: "ctx-tag ctx-tag-degraded" }, tr(t, "ctx.tagDegraded")),
           ),
           h("span", { className: "ctx-time" }, fmtStamp(row.timestamp)),
@@ -696,16 +731,31 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
               h("div", { className: "ctx-hero-value" }, "−" + fmtTokens(releasedTokens), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitToken"))),
             ),
             h("div", { className: "ctx-hero-side" },
-              h("b", null, String(summary.count)),
+              h("div", { className: "ctx-count-line" },
+                h("b", null, String(summary.count)),
+                summary.forced > 0 && h("button", { type: "button", className: "ctx-force-badge", "aria-label": tr(t, "ctx.forceTip", { count: summary.forced }) },
+                  "!",
+                  h("span", { className: "ctx-force-tip", role: "tooltip" }, tr(t, "ctx.forceTip", { count: summary.forced })),
+                ),
+              ),
               h("span", null, tr(t, "ctx.heroCount")),
             ),
           ),
           h("div", { className: "ctx-kpis" },
+            h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.micro)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiMicro"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.normal)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiNormal"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v is-strong" }, String(summary.strong)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiStrong"))),
-            h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" + (summary.forced > 0 ? " is-forced" : "") }, String(summary.forced)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiForced"))),
-            h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, String(summary.micro)), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiMicro"))),
             h("div", { className: "ctx-kpi" }, h("span", { className: "ctx-kpi-v" }, fmtTokens(summary.averageSummaryTokens), h("small", { className: "ctx-unit" }, " ", tr(t, "ctx.unitToken"))), h("span", { className: "ctx-kpi-l" }, tr(t, "ctx.kpiSummary"))),
+          ),
+          summary.archivedTools > 0 && h("div", { className: "ctx-tomb" },
+            h("span", { className: "ctx-tomb-ico" }, h(TombIcon)),
+            h("div", { className: "ctx-tomb-main" },
+              h("b", null, tr(t, "ctx.tombTitle", { count: summary.archivedTools })),
+              h("div", { className: "ctx-tomb-meta" },
+                h("span", null, tr(t, "ctx.tombDetail", { raw: fmtBytes(summary.archivedRawBytes), tomb: fmtBytes(summary.archivedTombBytes) })),
+                summary.archivedRawBytes > summary.archivedTombBytes && h("strong", null, tr(t, "ctx.tombSave", { size: fmtBytes(summary.archivedRawBytes - summary.archivedTombBytes) })),
+              ),
+            ),
           ),
           h("div", { className: "ctx-sep", "aria-hidden": "true" }),
           h("div", { className: "ctx-subhead" },

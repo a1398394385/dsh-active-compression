@@ -107,8 +107,9 @@ https://github.com/a1398394385/dsh-active-compression
 
 Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
 
-- 展示当前会话的上下文占比、实测优先的累计释放、压缩次数、普通 / 强力 / 强制 / 小刀分布与平均摘要大小。
+- 展示当前会话的上下文占比、实测优先的累计释放、压缩总次数，以及小刀 / 普通 / 强力与平均摘要指标（强制不单列；存在强制记录时在总次数旁显示感叹号，悬停显示强制次数）。
 - 展示逐次压缩记录：有实测 `promptDropTokens` 时完全不显示估算净释放或估算压缩后值，区间后值按 `tokensBefore − promptDropTokens` 折算，降幅按 `promptDropTokens / tokensBefore` 计算并以负百分比 `−xx.x%` 显示，实测值以小号绿色 `↓` 展示；只有实测缺失时才回退 `≈−` 估算，回退百分比同样带负号。另列出折叠 / 保留块、摘要 tok、重读、缓存保持率。
+- 折叠记录带无损归档统计时，在指标下显示“墓碑归档 N 条 · 无损可回取 / 原始 X → 墓碑 Y / 少占 Z”总览条；对应压缩记录显示“墓碑 N”标签。无归档的旧记录不显示该条。
 - 后台预热并约每 10 秒刷新共享缓存，打开弹窗直接读取缓存；手动刷新会强制读取最新 `overview()`。
 - 展示当前会话专属 Markdown 检查点的大小、精确字节与更新时间。已落盘时只提供“直接打开”“打开文件夹”两个图标按钮，不暴露文件名或路径；未落盘时不显示路径。
 - 采用 DSH 次级默认字号与宿主字体；正向绿色随宿主主题切换：亮色 `#4B9D6E`、暗色 `#7ED2A9`（依据 `body[data-ds-dark-theme]`）；支持中英文和窄屏。
@@ -126,6 +127,7 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
    - 账本 schema、墓碑格式与 `context-tomb-stone` 兼容；默认位于 `%LOCALAPPDATA%\context-tomb-stone\ledger.sqlite`，可用 `ACC_TOMBSTONE_DB` 或 `ACC_TOMBSTONE_HOME` 改位置，外部 `ctm list/show` 可读取。
    - 新增只读工具 `read_archived_tool(id)`：仅能取回当前会话的归档原文。它不压缩、不重写历史；强制轮仍只允许 `compress_context`。
    - 归档写入失败时本次压缩在提交前失败（`ACC_ARCHIVE_FAILED`），不会静默丢弃工具原文。
+   - 压缩记录持久化 `archivedToolCount / archivedRawBytes / archivedTombBytes`（旧日志可缺省）；挂件据此聚合显示墓碑总览条与逐条墓碑标签。
    - 源码 `src/tombstone.ts`，最小归档实现来自 MIT 许可的 context-tomb-stone。
 2. **自动小刀（`microCut`，默认开启）**
    - 在上下文超过 `max(24k, l1×45%)`（1M 窗口默认约 180k）且未到 L3 时，由 Host 自动把靠后的 8k–32k 旧对话段替换为一张本地确定性提取卡；不调用模型。

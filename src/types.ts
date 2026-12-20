@@ -83,6 +83,12 @@ export interface AccCompressionStatRow {
   extraOutput: number
   /** 本次生成的摘要文本估算 token。 */
   summaryTokens: number
+  /** 本次折叠前无损归档到账本的大型工具结果数量；旧记录或未归档时缺省为 0。 */
+  archivedToolCount?: number
+  /** 被归档工具结果的原始 UTF-8 字节数。 */
+  archivedRawBytes?: number
+  /** 留在一行墓碑中的 UTF-8 字节数。 */
+  archivedTombBytes?: number
   /** `strong` 模式替换掉的旧摘要节点数量。 */
   supersedesCount: number
 }
