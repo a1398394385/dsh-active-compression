@@ -115,12 +115,13 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(26)
+    expect(Object.keys(dict)).toHaveLength(27)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
   it('defaults only the enum and unit fields, leaving numbers to resolveConfig', () => {
     expect(plainValues(Config({}))).toEqual({
+      overrideOfficialDock: true,
       thinkingMode: 'independent',
       l1: undefined,
       l1Unit: 'percent',
@@ -154,6 +155,7 @@ describe('configuration', () => {
 
   it('resolves built-in token values with percent units by default', () => {
     expect(resolveConfig({})).toMatchObject({
+      overrideOfficialDock: true,
       lines: { l1: 25, l2: 50, l3: 80 },
       l1Unit: 'percent',
       l2Unit: 'percent',
@@ -176,8 +178,9 @@ describe('configuration', () => {
       imageTargetKB: ACC_IMAGE_DEFAULTS.targetKB,
       imageMaxKB: ACC_IMAGE_DEFAULTS.maxKB,
     })
-    expect(resolveConfig({ thinkingMode: 'with-tools', tailTurns: 0, imageCompression: false, imageMaxDimension: 1280 })).toMatchObject({
+    expect(resolveConfig({ overrideOfficialDock: false, thinkingMode: 'with-tools', tailTurns: 0, imageCompression: false, imageMaxDimension: 1280 })).toMatchObject({
       lines: { l1: 25, l2: 50, l3: 80 },
+      overrideOfficialDock: false,
       thinkingMode: 'with-tools',
       tailTurns: 0,
       imageCompression: false,

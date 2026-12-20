@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { useEffect, useState } from 'react'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { allowAllAccess, contextMenuHook } from './client-test-runtime-stub.ts'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -522,7 +522,10 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(17)
+    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(18)
+    const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
+    expect(fields[0]?.getAttribute('data-acc-field')).toBe('overrideOfficialDock')
+    expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
@@ -543,11 +546,33 @@ describe('active-compression client settings & stats section', () => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
     })
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Off' }))
+    const imageField = document.querySelector('[data-acc-field="imageCompression"]') as HTMLElement
+    fireEvent.click(within(imageField).getByRole('tab', { name: 'Off' }))
     await waitFor(() => { expect(save.disabled).toBe(false) })
     fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['imageCompression'], value: false }], 3)
+    })
+  })
+
+  it('offers the official dock override above thinking mode and saves it as a boolean', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const mutate = vi.fn(async () => true)
+    const { ctx, injected } = await setupClient(overview, toggle, makeConfigForms({}, mutate))
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByLabelText('Replace DSH context dock')).toBeTruthy() })
+    const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
+    expect(fields[0]?.getAttribute('data-acc-field')).toBe('overrideOfficialDock')
+    expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
+    const dockField = fields[0] as HTMLElement
+    fireEvent.click(within(dockField).getByRole('tab', { name: 'Off' }))
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    await waitFor(() => { expect(save.disabled).toBe(false) })
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['overrideOfficialDock'], value: false }], 3)
     })
   })
 

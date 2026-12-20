@@ -103,6 +103,20 @@ https://github.com/a1398394385/dsh-active-compression
 - **ACM** — *Agentic Context Management for Long Horizon Tasks* (`arXiv:2607.23809`)
 - **CompAct-Bench** — *Evaluating Working Context Compression for Long-Horizon Agents* (`arXiv:2611.25673`)
 
+## 输入框压缩挂件
+
+Web 端内置一个可选的“压缩数据”挂件，位于输入框右侧：
+
+- 展示当前会话的上下文占比、实测优先的累计释放、压缩次数、普通 / 强力 / 强制分布与平均摘要大小。
+- 展示逐次压缩记录：估算净释放标成约数 `≈−`，ACC 实测 `promptDropTokens` 以 `↓` 展示，并列出折叠 / 保留块、摘要 tok、重读、缓存保持率。
+- 后台预热并约每 10 秒刷新共享缓存，打开弹窗直接读取缓存；手动刷新会强制读取最新 `overview()`。
+- 展示当前会话专属 Markdown 检查点的大小、精确字节与更新时间。已落盘时只提供“直接打开”“打开文件夹”两个图标按钮，不暴露文件名或路径；未落盘时不显示路径。
+- 采用 DSH 次级默认字号与宿主字体，正向绿色统一 `#4B9D6E`；支持亮 / 暗主题变量、中英文和窄屏。
+
+设置页“ACC 压缩 → 计量与作用域”的 **覆盖 DSH 官方挂件**（`overrideOfficialDock`，默认开启）位于“思考块模式”上方。开启时用 ACC 挂件替换并隐藏 DSH 内置上下文挂件；关闭时 ACC 挂件不渲染，恢复官方挂件。该配置同样可在 `cordis.patch.yml` 的 `active-compression.config.overrideOfficialDock` 中设置。
+
+挂件源码位于 `src/client/acc-dock.ts`；检查点元数据与系统打开动作由 `src/dock-host.ts` 通过受信任的同源路由提供，Host 只 `stat` 会话专属文件，不读取或返回 Markdown 正文。
+
 ## License
 
 MIT

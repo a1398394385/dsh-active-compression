@@ -14,6 +14,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import remote from 'dsh-active-compression/remote'
 import type { AccOverviewSnapshot } from '../types.ts'
 import { AccSettingsSection, type AccOverviewState, type AccSettingsInjected } from './AccSettingsSection.tsx'
+import { applyAccDock } from './acc-dock.ts'
 import { CompressToolCard } from './CompressToolCard.tsx'
 import { StatusToolCard } from './StatusToolCard.tsx'
 import { attachConfigForm, createAccConfigStore, type ConfigFormsFace } from './config-form.ts'
@@ -61,6 +62,10 @@ export async function apply(
       snapshot: null,
     })
     const configStore = createAccConfigStore()
+    applyAccDock(child, {
+      isEnabled: () => configStore.getSnapshot().fields.overrideOfficialDock?.text !== 'false',
+      subscribe: (listener: () => void) => configStore.subscribe(listener),
+    })
 
     // 设置服务是可选的：没有它的部署里配置区保持「未挂载」提示，统计与 Preset 开关照常工作。
     child.inject(['configForms'], (formCtx) => {

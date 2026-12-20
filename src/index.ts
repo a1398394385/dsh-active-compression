@@ -17,6 +17,7 @@ import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/ds
 import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, resolveConfig } from './config.ts'
+import { registerAccDockRoutes } from './dock-host.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf } from './measure.ts'
@@ -254,4 +255,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }))
     return { ...decision, messages: [...decision.messages, ...hints] }
   }, { prepend: true })
+
+  // Web-only enhancement: expose checkpoint metadata/actions for the composer dock.
+  ctx.inject(['webServer'], (child) => {
+    registerAccDockRoutes(child)
+  })
 }
