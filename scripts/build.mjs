@@ -78,7 +78,7 @@ const clientBundle = await rolldown({
   input: join(ROOT, 'src/client/index.ts'),
   external: (id) => {
     if (INLINE_SAFE.test(id)) return false
-    return /^react(?:\/|$)/.test(id) || /^zod(?:\/|$)/.test(id) || /^@deepseek-ai\//.test(id)
+    return /^react(?:-dom)?(?:\/|$)/.test(id) || /^zod(?:\/|$)/.test(id) || /^@deepseek-ai\//.test(id)
   },
   plugins: [cssPlugin],
 })

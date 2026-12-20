@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict'
-import { useEffect, useState } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -182,7 +182,10 @@ async function setupClient(
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({
     name: 'root',
-    children: { 'settings.section': { kind: 'list', scope: 'root' } },
+    children: {
+      'settings.section': { kind: 'list', scope: 'root' },
+      'conversation.composer.dock': { kind: 'list', scope: 'root' },
+    },
   } as never, () => null)
 
   const fiber = ctx.plugin({
@@ -573,6 +576,24 @@ describe('active-compression client settings & stats section', () => {
     fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['overrideOfficialDock'], value: false }], 3)
+    })
+  })
+
+  it('registers the built-in compression dock on the composer slot', async () => {
+    const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
+    const { ctx } = await setupClient(overview, toggle, makeConfigForms({}, async () => true))
+    await waitFor(() => {
+      expect(ctx.slots.entries('conversation.composer.dock')).toHaveLength(1)
+    })
+    const dock = ctx.slots.entries('conversation.composer.dock')[0]!
+    expect((dock.options as { id?: string }).id).toBe('active-compression#dock')
+    const view = render(createElement(dock.component as never, {
+      sessionId: 'session-dock-test',
+      useProjection: (key: string) => key === 'contextPressure' ? { projectedTokens: 100, contextWindow: 1_000 } : undefined,
+    }))
+    await waitFor(() => {
+      expect(view.container.querySelector('.ctx-trigger')?.textContent).toContain('10%')
     })
   })
 
