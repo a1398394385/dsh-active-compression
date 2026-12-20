@@ -26,7 +26,7 @@ import {
 import type { AccFoldState } from './rebuild.ts'
 import { blockId, planWrites } from './surface-writes.ts'
 import { archiveToolText, openTombstoneStore } from './tombstone.ts'
-import { buildMicroCard, chooseMicroCandidate, evaluateMicroEconomics, microAboveTokens } from './micro.ts'
+import { buildMicroCard, chooseMicroCandidate, evaluateMicroEconomics, microAboveTokens, MICRO_DEFAULTS } from './micro.ts'
 
 /** 连续多少个强制 step 失败后放弃强制、交给原生兜底。 */
 export const ACC_MAX_FORCED_FAILURES = 3
@@ -111,6 +111,8 @@ export interface AccRuntime {
   microLastConversationTokens: number | null
   /** 上次小刀时间戳（毫秒）；仅用于诊断。 */
   microLastAt: number | null
+  /** 最近一次自动小刀判定/触发的可观测原因；仅内存诊断，不落盘。 */
+  microDiagnostic: string | null
 }
 
 /** 一次判定用的完整快照。 */
@@ -154,6 +156,7 @@ export function runtimeOf(session: Session): AccRuntime {
       reported: false,
       microLastConversationTokens: null,
       microLastAt: null,
+      microDiagnostic: null,
     }
     runtimes.set(session, runtime)
   }
@@ -210,12 +213,24 @@ export function runMicroCut(
   runtime: AccRuntime,
   options: { archive?: boolean } = {},
 ): { compressedBlocks: number; compressedTokens: number; cardTokens: number; netGain: number; payback: number | null } | null {
-  if (snapshot.total <= microAboveTokens(snapshot.params.l1)) return null
-  if (runtime.forced || runtime.ultimatumShown || runtime.fallback) return null
+  const above = microAboveTokens(snapshot.params.l1)
+  if (snapshot.total <= above) {
+    runtime.microDiagnostic = `below-threshold(total=${snapshot.total}, above=${above})`
+    return null
+  }
+  if (runtime.forced || runtime.ultimatumShown || runtime.fallback) {
+    runtime.microDiagnostic = `blocked(tier=${runtime.forced ? 'forced' : runtime.ultimatumShown ? 'ultimatum' : 'fallback'})`
+    return null
+  }
   const view = snapshot.view
   const conversationTokens = view.entries.reduce((sum, entry) => sum + entry.tokens, 0)
   const candidate = chooseMicroCandidate(view, view.protectedIndices, conversationTokens)
-  if (candidate === null) return null
+  if (candidate === null) {
+    const protectedTokens = [...view.protectedIndices].reduce((sum, index) => sum + (view.entries[index]?.tokens ?? 0), 0)
+    const eligibleEntries = view.entries.filter((entry, index) => index > view.zoneEdge && !view.protectedIndices.has(index) && !entry.node.stub && entry.blocks.length > 0).length
+    runtime.microDiagnostic = `no-candidate(conversation=${conversationTokens}, protectedTokens=${protectedTokens}, lastSummaryIndex=${view.zoneEdge}, eligibleEntries=${eligibleEntries}, chunk=${MICRO_DEFAULTS.chunkMinTokens}..${MICRO_DEFAULTS.chunkMaxTokens})`
+    return null
+  }
   const body = buildMicroCard(candidate.entries)
   const cardTokens = pricing.text(body)
   const verdict = evaluateMicroEconomics({
@@ -227,7 +242,9 @@ export function runMicroCut(
   })
   if (!verdict.allow) {
     // 增长不足时保留上次基准；成本不划算则在本次上下文规模上记下已评估，避免每步重复尝试同一刀。
+    const growth = runtime.microLastConversationTokens === null ? 'first' : `${Math.max(0, conversationTokens - runtime.microLastConversationTokens)}/${MICRO_DEFAULTS.minGrowthTokens}`
     if (verdict.reason !== 'growth') runtime.microLastConversationTokens = conversationTokens
+    runtime.microDiagnostic = `rejected:${verdict.reason}(total=${snapshot.total}, conversation=${conversationTokens}, span=${candidate.spanTokens}, card=${cardTokens}, prefix=${candidate.prefixTokens}, netGain=${verdict.netGain}, rewrite=${verdict.rewriteTokens}, payback=${verdict.payback === null ? '-' : verdict.payback.toFixed(2)}/${MICRO_DEFAULTS.paybackSteps}, growth=${growth})`
     return null
   }
   const compressedSet = new Set(candidate.blocks.map(block => blockId(block.ref.seq, block.ref.part)))
@@ -268,6 +285,7 @@ export function runMicroCut(
   session.append(plan.inputs)
   runtime.microLastConversationTokens = Math.max(0, conversationTokens - candidate.spanTokens + plan.data.summaryTokens)
   runtime.microLastAt = Date.now()
+  runtime.microDiagnostic = `triggered(blocks=${plan.compressed.length}, span=${candidate.spanTokens}, card=${plan.data.summaryTokens}, netGain=${verdict.netGain}, rewrite=${verdict.rewriteTokens}, payback=${verdict.payback === null ? '-' : verdict.payback.toFixed(2)})`
   return {
     compressedBlocks: plan.compressed.length,
     compressedTokens: plan.compressedTokens,
@@ -317,7 +335,7 @@ export function statusText(snapshot: AccSnapshot, runtime: AccRuntime, forced: b
   runtime.manifest = freshManifest(snapshot)
   const text = renderStatus(statusFields(snapshot), snapshot.params, forced)
   runtime.lastStatusTokens = pricing.text(text)
-  return text
+  return runtime.microDiagnostic === null ? text : `${text}\n\nMicro-cut diagnostic: ${runtime.microDiagnostic}`
 }
 
 /** 短号 `bN` 的数值。 */

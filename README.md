@@ -138,7 +138,7 @@ ACC 0.7 在 normal/strong 摘要之外增加两个互补层次：
 3. **模型 normal/strong/forced 摘要**
    - 保持原有语义压缩与检查点规则。若同时存在 CTM 独立插件，应先让工具结果墓碑化再做摘要；ACC 自身的归档步骤已内置这一顺序。
 
-两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
+两个开关位于设置页“压缩预算”顶部，也可在 `cordis.patch.yml` 的 `active-compression.config.losslessToolArchive` / `microCut` 设置。Host 每次工具执行/pre-step 都重新解析 volatile 包装，保存后下一次压缩或小刀判定立即生效，无需重启 DSH；`read_archived_tool` 始终保留用于读取既有账本，即使关闭新归档。`context_status` 末尾会附带 `Micro-cut diagnostic`，说明最近一次自动小刀是 below-threshold、blocked、no-candidate、rejected:growth/payback/net-gain 还是 triggered。原 `dsh-live-compact-x` 的中刀（卡片合并）与整套预设接管未并入；大刀由 ACC strong 保留。
 
 ## License
 

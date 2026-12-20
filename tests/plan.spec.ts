@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Config, paramsFor, resolveConfig } from '../src/config.ts'
+import { Config, liveConfigReader, paramsFor, resolveConfig } from '../src/config.ts'
 import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
@@ -23,6 +23,29 @@ describe('computeTier', () => {
     expect(computeTier(p.l2 + 1, p)).toBe('L2')
     expect(computeTier(p.l3, p)).toBe('L2')
     expect(computeTier(p.l3 + 1, p)).toBe('L3')
+  })
+})
+
+describe('live volatile configuration', () => {
+  it('re-resolves reference wrappers on every read so toggles take effect without restart', () => {
+    let lossless = true
+    let micro = true
+    let l1 = 25
+    const config = {
+      losslessToolArchive: { get: () => lossless },
+      microCut: { get: () => micro },
+      l1: { get: () => l1 },
+      l1Unit: { get: () => 'percent' },
+    } as unknown as Config
+    const read = liveConfigReader(config)
+    expect(read()).toMatchObject({ losslessToolArchive: true, microCut: true, lines: { l1: 25 } })
+    lossless = false
+    micro = false
+    l1 = 40
+    expect(read()).toMatchObject({ losslessToolArchive: false, microCut: false, lines: { l1: 40 } })
+    lossless = true
+    micro = true
+    expect(read()).toMatchObject({ losslessToolArchive: true, microCut: true, lines: { l1: 40 } })
   })
 })
 

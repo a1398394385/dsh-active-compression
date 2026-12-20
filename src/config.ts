@@ -166,6 +166,22 @@ export interface ResolvedConfig {
 /** 档位判定使用的完整参数：档位参数加上 thinking 块的压缩方式。 */
 export type AccRuntimeParams = AccParams & Pick<ResolvedConfig, 'thinkingMode'>
 
+/** 解包 Cordis/Loader 给 volatile 字段套的引用包装；每次读取都调用 getter 以取得最新值。 */
+export function plainConfig<T>(value: T): T {
+  const wrapper = value as unknown as { get?: () => unknown }
+  if (typeof wrapper?.get === 'function') return plainConfig(wrapper.get() as T)
+  if (Array.isArray(value)) return value.map(plainConfig) as T
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plainConfig(child)])) as T
+  }
+  return value
+}
+
+/** 构造按需解析入口：volatile 包装中的值变化后，下一次读取立即反映，无需重启插件。 */
+export function liveConfigReader(config: Config): () => ResolvedConfig {
+  return () => resolveConfig(plainConfig(config))
+}
+
 /**
  * 合并默认值；档位顺序留给 `paramsFor` 按窗口夹紧，允许乱序输入。
  * @param config - 部署提供的配置。

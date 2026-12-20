@@ -16,7 +16,7 @@ import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { Config, resolveConfig } from './config.ts'
+import { Config, liveConfigReader } from './config.ts'
 import { registerAccDockRoutes } from './dock-host.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
@@ -87,27 +87,16 @@ function reportDisabled(ctx: Context, runtime: AccRuntime, reason: string): void
 }
 
 /**
- * 解包 Cordis 给 volatile 字段套的引用包装。
- * @param value - Loader 归一化后的配置值。
- * @returns 纯值配置。
- */
-function plainConfig<T>(value: T): T {
-  const wrapper = value as unknown as { get?: () => unknown }
-  if (typeof wrapper?.get === 'function') return plainConfig(wrapper.get() as T)
-  if (Array.isArray(value)) return value.map(plainConfig) as T
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plainConfig(child)])) as T
-  }
-  return value
-}
-
-/**
  * ACC 插件入口。
  * @param ctx - 插件上下文。
  * @param config - 部署配置；volatile 字段以引用包装传入，这里一次性解包。
  */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
-  const resolved = resolveConfig(plainConfig(config))
+  // Volatile settings are reference wrappers supplied by Cordis/Loader. Keep the
+  // original config object and resolve on demand so saving a setting (archive,
+  // micro cut, thresholds) takes effect without restarting DSH.
+  const readResolved = liveConfigReader(config)
+  let resolved = readResolved()
   if (resolved.imageCompression) {
     ctx.inject(['attachments'], (child) => {
       installImageRequestClamp(child, imageClampPolicyOf(resolved))
@@ -127,7 +116,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   function isDisabled(session: Session): boolean {
     return fold.stateOf(session).broken
   }
-  const accTools = createAccTools({ config: resolved, fold })
+  const toolDeps = {
+    fold,
+    get config() { return readResolved() },
+  }
+  const accTools = createAccTools(toolDeps)
   const agentTools = new AgentToolRegistry()
   for (const tool of accTools) agentTools.register(tool)
   ctx.tools.include(agentTools)
@@ -226,19 +219,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
 
     // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
-    let snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+    const current = readResolved()
+    let snapshot = takeSnapshot(session, state, current, runtime.anchor, payload.modelSelection)
     cancelForcedBelowActivation(snapshot, runtime)
 
     // 第二层：自动小刀。只在非强制/非通牒阶段、成本守卫允许时切一段旧对话。
-    if (resolved.microCut && !runtime.forced && !runtime.ultimatumShown && snapshot.total <= snapshot.params.l3) {
+    if (!current.microCut) {
+      runtime.microDiagnostic = 'disabled by microCut=false'
+    } else if (runtime.forced || runtime.ultimatumShown || runtime.fallback) {
+      runtime.microDiagnostic = `blocked(tier=${runtime.forced ? 'forced' : runtime.ultimatumShown ? 'ultimatum' : 'fallback'})`
+    } else if (snapshot.total > snapshot.params.l3) {
+      runtime.microDiagnostic = `blocked(tier=L3,total=${snapshot.total}, l3=${snapshot.params.l3})`
+    } else {
       try {
-        const cut = runMicroCut(session, state, snapshot, runtime, { archive: resolved.losslessToolArchive })
+        const cut = runMicroCut(session, state, snapshot, runtime, { archive: current.losslessToolArchive })
         if (cut !== null) {
           state = fold.stateOf(session)
-          snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+          snapshot = takeSnapshot(session, state, readResolved(), runtime.anchor, payload.modelSelection)
           cancelForcedBelowActivation(snapshot, runtime)
         }
       } catch (error: unknown) {
+        runtime.microDiagnostic = `error:${error instanceof Error ? error.message : String(error)}`
         ctx.logger.warn(`active-compression: micro cut skipped for session ${session.header.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }

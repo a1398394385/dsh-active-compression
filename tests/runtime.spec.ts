@@ -137,6 +137,7 @@ describe('runtimeOf', () => {
       reported: false,
       microLastConversationTokens: null,
       microLastAt: null,
+      microDiagnostic: null,
     })
   })
 })

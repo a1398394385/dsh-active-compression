@@ -190,5 +190,8 @@ export function createAccTools(deps: AccToolDeps): ToolDefinition[] {
       return archived.text
     })()),
   })
-  return deps.config.losslessToolArchive ? [status, compress, readArchive] : [status, compress]
+  // Keep retrieval available even after archiving is switched off: the ledger
+  // survives config changes and old tombstones must remain readable. New
+  // archiving itself is gated dynamically in runCompress/runMicroCut.
+  return [status, compress, readArchive]
 }

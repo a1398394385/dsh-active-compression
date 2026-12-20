@@ -560,6 +560,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
       const panelRef = React.useRef(null);
       const [position, setPosition] = React.useState(null);
       const requestId = React.useRef(0);
+      const checkpointRequestId = React.useRef(0);
       const mounted = React.useRef(true);
       React.useEffect(() => () => { mounted.current = false; requestId.current += 1; }, []);
 
@@ -581,6 +582,18 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
             setState((previous) => ({ ...previous, loading: false, refreshing: false, error: String(reason?.message ?? reason) }));
           });
       }, [props.loadData, props.sessionId]);
+
+      const refreshCheckpointOnly = React.useCallback(() => {
+        if (typeof props.refreshCheckpoint !== "function") return;
+        const seq = ++checkpointRequestId.current;
+        Promise.resolve()
+          .then(() => props.refreshCheckpoint(props.sessionId))
+          .then((checkpoint) => {
+            if (!mounted.current || seq !== checkpointRequestId.current) return;
+            setState((previous) => previous.data === null ? previous : { ...previous, data: { ...previous.data, checkpoint }, error: null });
+          })
+          .catch(() => {});
+      }, [props.refreshCheckpoint, props.sessionId]);
 
       const openCheckpoint = (target = "file") => {
         if (openingTarget !== null) return;
@@ -612,12 +625,17 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
           const acc = props.peekAcc(props.sessionId);
           if (acc === null) return;
           setState((previous) => previous.data === null ? previous : { ...previous, data: { ...previous.data, acc, fetchedAt: acc.fetchedAt ?? previous.data.fetchedAt } });
+          // ACC rows just changed (e.g. a compression finished): refresh checkpoint metadata too.
+          refreshCheckpointOnly();
         });
-      }, [props.subscribeAcc, props.peekAcc, props.sessionId]);
+      }, [props.subscribeAcc, props.peekAcc, props.sessionId, refreshCheckpointOnly]);
 
       React.useEffect(() => {
-        if (open) load(false);
-      }, [open, load]);
+        if (!open) return;
+        load(false);
+        // First open must never reuse checkpoint metadata cached before a compression.
+        refreshCheckpointOnly();
+      }, [open, load, refreshCheckpointOnly]);
 
       React.useEffect(() => {
         if (open) return;
@@ -880,7 +898,7 @@ const createPortal = typeof reactCreatePortal === "function" ? reactCreatePortal
             return typeof options?.subscribe === "function" ? options.subscribe(sync) : undefined;
           }, []);
           if (!enabled) return null;
-          return h(ContextDock, { ...props, t, loadData, openCheckpoint: requestOpenCheckpoint, peekAcc, subscribeAcc });
+          return h(ContextDock, { ...props, t, loadData, openCheckpoint: requestOpenCheckpoint, refreshCheckpoint: (sessionId) => fetchCheckpoint(sessionId), peekAcc, subscribeAcc });
         };
         const t = typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : (key) => zh[key] ?? key;
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), "context-dock: dictionary");
