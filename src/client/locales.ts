@@ -244,7 +244,7 @@ export const zh: Record<AccCompactionLocaleKey, string> = {
   fieldInvalid: '不是该字段接受的值',
   groupUnits: '计量与作用域',
   fieldOverrideOfficialDockLabel: '覆盖 DSH 官方挂件',
-  fieldOverrideOfficialDockHint: '开启后，输入框旁显示 ACC 压缩数据挂件并隐藏 DSH 内置上下文挂件；关闭则保留官方挂件。',
+  fieldOverrideOfficialDockHint: '开启后，输入框下方显示压缩数据挂件并隐藏官方内置上下文挂件。',
   choiceOverrideOfficialDockOn: '开启',
   choiceOverrideOfficialDockOff: '关闭',
   groupBudget: '压缩预算',
