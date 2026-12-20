@@ -241,6 +241,13 @@ export function planWrites(
   const voided = new Set(removed)
   if (hostSeq !== null) voided.delete(hostSeq)
   const spans = removedSpans(fold.nodes, voided, hostSeq)
+  // 空置占位节点是 developer/message：格式校验要求它落在打开的 turn 与 step 里。
+  // 调用方传入的位置必须与折叠出的当前 turn/step 一致，否则整组写入会被拒绝。
+  if (spans.length > 0 && (placement.turn !== fold.turn || placement.step !== fold.step)) {
+    throw new Error(
+      `acc: void placeholders require the open turn/step; placement ${placement.turn}/${placement.step} does not match the folded ${fold.turn}/${fold.step}`,
+    )
+  }
   const tokens = compressedBlocks.reduce((sum, block) => sum + block.tokens, 0)
   let depth = 1
   const previous = view.lastSummary?.message

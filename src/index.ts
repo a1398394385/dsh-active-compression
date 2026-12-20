@@ -220,29 +220,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
     // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
     const current = readResolved()
-    let snapshot = takeSnapshot(session, state, current, runtime.anchor, payload.modelSelection)
+    const snapshot = takeSnapshot(session, state, current, runtime.anchor, payload.modelSelection)
     cancelForcedBelowActivation(snapshot, runtime)
-
-    // 第二层：自动小刀。只在非强制/非通牒阶段、成本守卫允许时切一段旧对话。
-    if (!current.microCut) {
-      runtime.microDiagnostic = 'disabled by microCut=false'
-    } else if (runtime.forced || runtime.ultimatumShown || runtime.fallback) {
-      runtime.microDiagnostic = `blocked(tier=${runtime.forced ? 'forced' : runtime.ultimatumShown ? 'ultimatum' : 'fallback'})`
-    } else if (snapshot.total > snapshot.params.l3) {
-      runtime.microDiagnostic = `blocked(tier=L3,total=${snapshot.total}, l3=${snapshot.params.l3})`
-    } else {
-      try {
-        const cut = runMicroCut(session, state, snapshot, runtime, { archive: current.losslessToolArchive })
-        if (cut !== null) {
-          state = fold.stateOf(session)
-          snapshot = takeSnapshot(session, state, readResolved(), runtime.anchor, payload.modelSelection)
-          cancelForcedBelowActivation(snapshot, runtime)
-        }
-      } catch (error: unknown) {
-        runtime.microDiagnostic = `error:${error instanceof Error ? error.message : String(error)}`
-        ctx.logger.warn(`active-compression: micro cut skipped for session ${session.header.id}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
 
     if (runtime.compressedThisStep) {
       runtime.compressedThisStep = false
@@ -271,6 +250,54 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }))
     return { ...decision, messages: [...decision.messages, ...hints] }
   }, { prepend: true })
+
+  /**
+   * 第二层：自动小刀。只在非强制/非通牒阶段、成本守卫允许时切一段旧对话。
+   *
+   * 小刀必须在 step 已打开时写入：它产生的空置占位节点是 `developer/message`，
+   * 格式校验要求这些节点匹配一个打开的 turn 与 step。`agent/pre-step` 发生在
+   * `turn/start` 之后、`step/start` 之前，那时没有打开的 step（折叠出的 step 还是上一轮
+   * 的旧值），写出的空置节点会让会话日志在下次加载时被判损坏。`agent/request` 在
+   * `step/start` 落盘之后、模型请求构建之前运行，并且每个 step 只在首次请求时判定一次。
+   */
+  ctx.on('agent/request', async (payload, next) => {
+    const config = await next()
+    const { agent, turn, step, signal } = payload
+    const session = agent.session
+    if (signal.aborted || !isAccEligible(ctx, agent)) return config
+    const runtime = runtimeOf(session)
+    const key = `${turn}:${step}`
+    if (runtime.microStep === key) return config
+    runtime.microStep = key
+    const state = fold.stateOf(session)
+    if (state.broken || runtime.fallback) return config
+    const current = readResolved()
+    if (!current.microCut) {
+      runtime.microDiagnostic = 'disabled by microCut=false'
+      return config
+    }
+    if (runtime.forced || runtime.ultimatumShown) {
+      runtime.microDiagnostic = `blocked(tier=${runtime.forced ? 'forced' : 'ultimatum'})`
+      return config
+    }
+    const selection = agent.model.current()
+    if (selection === undefined) return config
+    try {
+      const snapshot = takeSnapshot(session, state, current, runtime.anchor, selection)
+      if (snapshot.total > snapshot.params.l3) {
+        runtime.microDiagnostic = `blocked(tier=L3,total=${snapshot.total}, l3=${snapshot.params.l3})`
+        return config
+      }
+      runMicroCut(session, state, snapshot, runtime, {
+        archive: current.losslessToolArchive,
+        placement: { turn, step },
+      })
+    } catch (error: unknown) {
+      runtime.microDiagnostic = `error:${error instanceof Error ? error.message : String(error)}`
+      ctx.logger.warn(`active-compression: micro cut skipped for session ${session.header.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return config
+  })
 
   // Web-only enhancement: expose checkpoint metadata/actions for the composer dock.
   ctx.inject(['webServer'], (child) => {

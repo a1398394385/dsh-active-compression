@@ -113,6 +113,8 @@ export interface AccRuntime {
   microLastAt: number | null
   /** 最近一次自动小刀判定/触发的可观测原因；仅内存诊断，不落盘。 */
   microDiagnostic: string | null
+  /** 最近一次尝试自动小刀的 `turn:step`；同一 step 的请求重试不再重复判定。 */
+  microStep: string | null
 }
 
 /** 一次判定用的完整快照。 */
@@ -157,6 +159,7 @@ export function runtimeOf(session: Session): AccRuntime {
       microLastConversationTokens: null,
       microLastAt: null,
       microDiagnostic: null,
+      microStep: null,
     }
     runtimes.set(session, runtime)
   }
@@ -204,6 +207,10 @@ export function takeSnapshot(
 /**
  * 自动小刀：在模型请求前，若达到小刀启用区且通过刀长、净收益、缓存回本与增长门槛，
  * 把一段靠后的旧对话替换为本地确定性提取卡。它不调用模型，也不代替 normal/strong。
+ *
+ * 必须在 step 已打开时调用（`agent/request`）：空置占位节点是 `developer/message`，
+ * 格式校验要求它匹配一个打开的 turn 与 step；`agent/pre-step` 发生在 `step/start` 之前，
+ * 那时写出的空置节点会让会话日志在校验时被判损坏。
  * @returns 实际切掉时返回块数与净收益；未触发或被成本守卫拦下时返回 null。
  */
 export function runMicroCut(
@@ -211,7 +218,7 @@ export function runMicroCut(
   fold: AccFoldState,
   snapshot: AccSnapshot,
   runtime: AccRuntime,
-  options: { archive?: boolean } = {},
+  options: { archive?: boolean; placement: { turn: number; step: number } },
 ): { compressedBlocks: number; compressedTokens: number; cardTokens: number; netGain: number; payback: number | null } | null {
   const above = microAboveTokens(snapshot.params.l1)
   if (snapshot.total <= above) {
@@ -270,7 +277,7 @@ export function runMicroCut(
     'micro',
     false,
     body,
-    { turn: fold.turn, step: fold.step },
+    options.placement,
     snapshot.total,
     pricing,
     toolStubTexts,

@@ -171,10 +171,14 @@ describe('automatic micro cut policy (small knife)', () => {
     writeSystem(session)
     const body = bulk('m', 1_000)
     for (let turn = 1; turn <= 150; turn++) writeTurn(session, turn, { text: body })
+    // 小刀写在打开的 step 里：这里模拟 agent/request 时 step/start 已落盘。
+    session.append('turn/start', { turn: 151 })
+    session.append('step/start', { turn: 151, step: 1 })
+    const placement = { turn: 151, step: 1 }
     const fold = foldOf(session)
     const runtime = runtimeOf(session)
     const snapshot = { ...takeSnapshot(session, fold, resolved, null, ROUTE), total: 300_000 }
-    const cut = runMicroCut(session, fold, snapshot, runtime)
+    const cut = runMicroCut(session, fold, snapshot, runtime, { placement })
     expect(cut).not.toBeNull()
     expect(cut!.compressedBlocks).toBeGreaterThan(0)
     expect(cut!.compressedTokens).toBeGreaterThanOrEqual(MICRO_DEFAULTS.chunkMinTokens)
@@ -184,8 +188,29 @@ describe('automatic micro cut policy (small knife)', () => {
     expect(microCard?.content.some(block => block.type === 'text' && block.text.includes('[ACC 小刀自动提取卡]'))).toBe(true)
     const afterFold = foldOf(session)
     const after = takeSnapshot(session, afterFold, resolved, null, ROUTE)
-    const second = runMicroCut(session, afterFold, { ...after, total: 300_000 }, runtime)
+    const second = runMicroCut(session, afterFold, { ...after, total: 300_000 }, runtime, { placement })
     expect(second).toBeNull()
     expect(runtime.microDiagnostic).toMatch(/^(rejected:(growth|payback|net-gain)|no-candidate)/)
+  })
+
+  it('refuses void placeholders outside the folded turn and step and writes nothing', () => {
+    const resolved = resolveConfig({
+      l1: 400, l2: 600, l3: 800, l1Unit: 'fixed', l2Unit: 'fixed', l3Unit: 'fixed',
+      target: 100, targetUnit: 'fixed', minCompress: 50, minCompressUnit: 'fixed',
+      summaryBudgetMax: 50_000, summaryBudgetMaxUnit: 'fixed', summaryDivisor: 1,
+      tailTurns: 1, tailTokens: 20_000, tailTokensUnit: 'fixed', tailUserMessages: 0,
+      microCut: true, losslessToolArchive: false,
+    })
+    const session = createSession('micro-stale-placement')
+    writeSystem(session)
+    const body = bulk('m', 1_000)
+    for (let turn = 1; turn <= 150; turn++) writeTurn(session, turn, { text: body })
+    const fold = foldOf(session)
+    const runtime = runtimeOf(session)
+    const snapshot = { ...takeSnapshot(session, fold, resolved, null, ROUTE), total: 300_000 }
+    const before = session.seq
+    expect(() => runMicroCut(session, fold, snapshot, runtime, { placement: { turn: 151, step: 1 } }))
+      .toThrow(/void placeholders require the open turn\/step/)
+    expect(session.seq).toBe(before)
   })
 })
