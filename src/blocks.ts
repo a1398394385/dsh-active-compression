@@ -12,6 +12,9 @@ import type { AccParams } from './plan.ts'
 import type { AccBlockRef } from './projection.ts'
 import type { AccFoldState, AccNode } from './rebuild.ts'
 
+/** ACC 自己的工具名：调用与结果不进压缩清单，只在下一次成功压缩时自动清走。 */
+export const ACC_TOOL_NAMES: ReadonlySet<string> = new Set(['context_status', 'compress_context'])
+
 /** 启发式计价：整条消息、消息的部分内容块，或一段文本。 */
 export interface AccPricing {
   /** @param message - 提供角色的消息。@param content - 只计价这些块；省略时计价整条消息。@returns token 数。 */
@@ -103,6 +106,7 @@ export function buildView(
   if (live.length !== messages.length) {
     throw new Error(`acc: folded surface has ${live.length} message nodes but the session derives ${messages.length} messages`)
   }
+  const accCallIds = new Set(fold.accCallIds)
   const calls = new Map<string, { entry: Message; block: ToolCallBlock }>()
   const entries: AccEntry[] = live.map((node, index) => {
     const message = messages[index] as Message
@@ -151,9 +155,18 @@ export function buildView(
   }
   const zoneEdge = entries.findLastIndex(entry => entry.summary)
   const protectedIndices = protectedEntryIndices(entries, params)
+  // ACC 自己的工具调用与结果永不进清单：它们的清理由成功压缩的写入计划负责。
+  const accResultSeqs = new Set<number>()
+  for (const entry of entries) {
+    if (entry.message.role !== 'tool') continue
+    const call = calls.get(entry.message.toolCallId)
+    if (accCallIds.has(entry.message.toolCallId) || (call !== undefined && ACC_TOOL_NAMES.has(call.block.name))) {
+      accResultSeqs.add(entry.node.seq)
+    }
+  }
   const candidates = entries.flatMap((entry, index) => {
     // 残桩结果只剩一行占位，再压没有收益。
-    if (index <= zoneEdge || protectedIndices.has(index) || entry.node.stub) return []
+    if (index <= zoneEdge || protectedIndices.has(index) || entry.node.stub || accResultSeqs.has(entry.node.seq)) return []
     // with-tools：thinking 块只随所在消息的 tool 对一起离开，不单独进候选。
     if (params.thinkingMode === 'with-tools' && entry.message.role === 'assistant'
       && entry.message.content.some(block => block.type === 'tool-call')) {
@@ -256,9 +269,10 @@ export interface AccManifest {
 
 /**
  * 渲染当轮清单：按块大小降序，渲染量超过预算后的较小块本轮豁免，下一轮重新进入。
+ * 预算连第一行都放不下时清单为空、全部候选豁免（不挤占头部已经占用的预算）。
  * @param candidates - 本轮候选块。
  * @param pricing - 启发式计价。
- * @param budget - 清单渲染的 token 预算。
+ * @param budget - 扣掉状态面板头部后留给清单的 token 预算。
  * @returns 清单文本、纳入的短号与豁免块数。
  */
 export function renderManifest(candidates: readonly AccBlock[], pricing: AccPricing, budget: number): AccManifest {
@@ -270,7 +284,7 @@ export function renderManifest(candidates: readonly AccBlock[], pricing: AccPric
   for (const block of ranked) {
     const line = `b${block.number} | ${block.tokens} | ${block.age}t | ${block.intent}`
     const cost = pricing.text(line)
-    if (lines.length > 0 && used + cost > budget) {
+    if (used + cost > budget) {
       exempt += 1
       continue
     }

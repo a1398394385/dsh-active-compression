@@ -79,8 +79,8 @@ export function anchorOf(event: SessionEvent<'assistant/message'>, session: Sess
 }
 
 /**
- * 完整请求总量的判定值。锚点缺失、其事件已不在日志里，或当前模型与采样请求不同时，
- * 退回本地估算。
+ * 完整请求总量的判定值。锚点缺失、其事件已不在日志里、当前模型与采样请求不同，
+ * 或外推值落到 0 以下时，退回本地估算。
  * @param session - 被测量的会话。
  * @param anchor - 最近一次有效锚点。
  * @param selection - 本次判定对应的模型路由；未知时传 `undefined`，锚点随之失效。
@@ -94,7 +94,9 @@ export function totalTokens(
   const local = localTokens(session)
   if (anchor === null || selection === undefined || anchor.seq >= session.seq
     || anchor.provider !== selection.provider || anchor.model !== selection.model) return local
-  return Math.max(0, anchor.promptTokens + (local - anchor.local))
+  const extrapolated = anchor.promptTokens + (local - anchor.local)
+  // 压缩后本地价大幅缩水，外推值落到 0 以下说明锚点已不可用：退回本地估算，不能当成没有上下文。
+  return extrapolated > 0 ? extrapolated : local
 }
 
 /**

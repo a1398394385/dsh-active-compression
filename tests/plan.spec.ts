@@ -4,6 +4,7 @@ import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
   ACC_IMAGE_DEFAULTS,
+  ACC_MANIFEST_RENDER_BUDGET_MIN,
   computeRoundPlan,
   computeSummaryBudget,
   computeTier,
@@ -247,6 +248,13 @@ describe('configuration', () => {
     expect(resolved.manifestRenderBudget).toBe(20_000)
     expect(paramsFor(resolved, 1_000).manifestRenderBudget).toBe(20_000)
     expect(paramsFor(resolved, undefined).manifestRenderBudget).toBe(20_000)
+  })
+
+  it('clamps the manifest render budget to its hard floor', () => {
+    expect(resolveConfig({ manifestRenderBudget: 0 }).manifestRenderBudget).toBe(ACC_MANIFEST_RENDER_BUDGET_MIN)
+    expect(resolveConfig({ manifestRenderBudget: 100 }).manifestRenderBudget).toBe(ACC_MANIFEST_RENDER_BUDGET_MIN)
+    expect(resolveConfig({ manifestRenderBudget: ACC_MANIFEST_RENDER_BUDGET_MIN }).manifestRenderBudget).toBe(ACC_MANIFEST_RENDER_BUDGET_MIN)
+    expect(resolveConfig({ manifestRenderBudget: 2_000 }).manifestRenderBudget).toBe(2_000)
   })
 
   it('caps L3 at 80% of the live window and keeps the lower lines ordered', () => {

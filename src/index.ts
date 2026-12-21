@@ -224,7 +224,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
 
     // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
-    const snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection)
+    const snapshotForced = runtime.forced
+    let snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection, snapshotForced)
     cancelForcedBelowActivation(snapshot, runtime)
 
     if (runtime.compressedThisStep) {
@@ -243,6 +244,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       }
     } else if (runtime.ultimatumShown) {
       runtime.forced = true
+    }
+
+    if (runtime.forced !== snapshotForced) {
+      // forced 标记刚翻转：清单要按实际渲染的头部重新计价。
+      snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection, runtime.forced)
+    }
+
+    if (runtime.forced && snapshot.manifest.numbers.length === 0 && snapshot.view.zoneTokens === 0) {
+      // 强制轮没有可列的清单、也没有旧摘要可供强压并入：怎么写摘要都会被拒，直接交给原生兜底。
+      runtime.forced = false
+      runtime.fallback = true
+      runtime.ultimatumShown = false
+      await runNativeFallback(agent, payload.signal)
+      return decision
     }
 
     const texts = decideNotices(snapshot, runtime)

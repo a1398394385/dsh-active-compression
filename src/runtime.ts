@@ -13,7 +13,7 @@ import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from './projection.ts'
 import { buildView, renderManifest, type AccBlock, type AccManifest, type AccView } from './blocks.ts'
 import { paramsFor, type AccRuntimeParams, type ResolvedConfig } from './config.ts'
 import { AccCompactionError } from './error.ts'
-import { renderEphemeral, renderMilestone, renderStatus, type AccStatusFields } from './hint.ts'
+import { renderEphemeral, renderMilestone, renderStatus, renderStatusHeader, type AccStatusFields } from './hint.ts'
 import { contextWindowOf, pricing, totalTokens, type AccAnchor, type ModelRoute } from './measure.ts'
 import {
   computeRoundPlan,
@@ -117,6 +117,7 @@ export function runtimeOf(session: Session): AccRuntime {
  * @param config - 已解析配置。
  * @param anchor - 最近一次用量采样。
  * @param selection - 本次判定对应的模型路由。
+ * @param forced - 本轮按强制轮的渲染头部计价（普通轮传 `false`）。
  * @returns 快照。
  * @throws {@link AccCompactionError} `ACC_DEGRADED`：会话的压缩写入组不完整。
  */
@@ -126,6 +127,7 @@ export function takeSnapshot(
   config: ResolvedConfig,
   anchor: AccAnchor | null,
   selection: ModelRoute,
+  forced = false,
 ): AccSnapshot {
   if (fold.broken) {
     throw new AccCompactionError(
@@ -138,14 +140,23 @@ export function takeSnapshot(
   const view = buildView(fold, session.deriveMessages(), pricing, params)
   const total = totalTokens(session, anchor, selection)
   const candidateTokens = view.candidates.reduce((sum, block) => sum + block.tokens, 0)
-  return {
-    view,
-    params,
-    total,
-    plan: computeRoundPlan(total, params, { tokens: view.zoneTokens, limitTokens: zoneLimitTokens(window, params) }),
-    manifest: renderManifest(view.candidates, pricing, params.manifestRenderBudget),
-    projected: Math.max(0, total - candidateTokens + computeSummaryBudget(candidateTokens, 0, params)),
+  const plan = computeRoundPlan(total, params, { tokens: view.zoneTokens, limitTokens: zoneLimitTokens(window, params) })
+  const projected = Math.max(0, total - candidateTokens + computeSummaryBudget(candidateTokens, 0, params))
+  const fields: AccStatusFields = {
+    tier: plan.tier,
+    method: plan.method,
+    pendingStrong: plan.pendingStrong,
+    zoneTokens: view.zoneTokens,
+    activeTokens: view.blocks.reduce((sum, block) => sum + block.tokens, 0),
+    projectedTokens: projected,
+    activeBlocks: view.blocks.length,
+    // 上界只用来确定头部里豁免数字的宽度；真正的值在 manifest 渲染完成后由 statusFields 提供。
+    exemptBlocks: view.candidates.length,
+    manifestText: '',
   }
+  const headerTokens = pricing.text(renderStatusHeader(fields, params, forced))
+  const manifest = renderManifest(view.candidates, pricing, Math.max(0, params.manifestRenderBudget - headerTokens))
+  return { view, params, total, plan, manifest, projected }
 }
 
 /**
@@ -173,6 +184,7 @@ export function statusFields(snapshot: AccSnapshot): AccStatusFields {
     activeTokens: view.blocks.reduce((sum, block) => sum + block.tokens, 0),
     projectedTokens: snapshot.projected,
     activeBlocks: view.blocks.length,
+    exemptBlocks: snapshot.manifest.exempt,
     manifestText: snapshot.manifest.text,
   }
 }
@@ -289,6 +301,7 @@ export function compressContext(
     { turn: fold.turn, step: fold.step },
     snapshot.total,
     pricing,
+    snapshot.params.thinkingMode,
   )
   const record: AccCompressData = {
     ...plan.data,

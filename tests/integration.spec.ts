@@ -208,6 +208,65 @@ describe('the model-driven chain', () => {
     expect(compressionsOf(agent.session)).toMatchObject([{ depth: 1, method: 'normal', degradedAppend: false }])
   })
 
+  it('removes earlier ACC tool pairs on compression while keeping the in-flight compress_context pair', async () => {
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc([
+      recorder(seen), recorder(seen),
+      toolReply('c1', 'context_status', {}),
+      toolReply('c2', 'compress_context', { keep: [], summary: 'FOLDED.' }),
+      textReply('done'),
+    ], { config: ACTIVE })
+    const agent = await h.agent('acc-cleanup')
+    await h.say(agent, bulk('PROMPT_A ', 320))
+    await h.say(agent, bulk('PROMPT_B ', 320))
+    await h.say(agent, 'fold')
+
+    const messages = agent.session.deriveMessages()
+    expect(messages.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.name === 'context_status'))).toBe(false)
+    // compress_context 自己的调用与回执这一轮还在，配对账本仍然平衡；下一轮成功压缩才会清走它们。
+    expect(messages.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.name === 'compress_context'))).toBe(true)
+    expect(messages.some(message => message.role === 'tool' && message.toolCallId === 'c1')).toBe(false)
+    const tail = agent.session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(agent.session, tail)).toBe(true)
+  })
+
+  it('removes the previous round compress_context pair on a later success', async () => {
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc([
+      recorder(seen), recorder(seen),
+      toolReply('c1', 'context_status', {}),
+      toolReply('c2', 'compress_context', { keep: [], summary: 'FOLDED-1.' }),
+      textReply('done-1'),
+      toolReply('c3', 'context_status', {}),
+      toolReply('c4', 'compress_context', { keep: [], summary: 'FOLDED-2.' }),
+      textReply('done-2'),
+    ], { config: ACTIVE })
+    const agent = await h.agent('acc-cleanup-twice')
+    await h.say(agent, bulk('PROMPT_A ', 320))
+    await h.say(agent, bulk('PROMPT_B ', 320))
+    await h.say(agent, 'fold-1')
+    await h.say(agent, bulk('PROMPT_C ', 320))
+    await h.say(agent, 'fold-2')
+
+    const compressions = compressionsOf(agent.session)
+    expect(compressions).toHaveLength(2)
+    const messages = agent.session.deriveMessages()
+    // 第二次成功压缩清走此前所有 ACC 工具（c1–c3）；只有这一次仍在执行的 c4 及其回执留下。
+    expect(messages.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call'
+        && ['c1', 'c2', 'c3'].includes(block.id)))).toBe(false)
+    expect(messages.some(message => message.role === 'tool'
+      && ['c1', 'c2', 'c3'].includes(message.toolCallId))).toBe(false)
+    expect(messages.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.id === 'c4'))).toBe(true)
+    const tail = agent.session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(agent.session, tail)).toBe(true)
+  })
+
   it('keeps a chosen block verbatim and folds the rest of its entry', async () => {
     // tailTurns=1 时保护区停在 turn 2 的回复块，第一轮的 b3 才留在候选里。
     const h = await mountAcc([
@@ -274,8 +333,11 @@ describe('the model-driven chain', () => {
 })
 
 describe('escalation', () => {
-  /** 四千 token 的历史越过 L3：通牒后的下一轮进入强制；压缩后的残余不会再次越线。 */
-  const ESCALATE: Config = Object.assign({}, ACTIVE, { l2: 2, l3: 3 })
+  /**
+   * 四千 token 的历史越过 L3：通牒后的下一轮进入强制；压缩后的残余不会再次越线。
+   * 尾部保护收紧到 1 轮 / 1K，强制轮才有非空清单（空清单且无旧摘要会直接走原生兜底）。
+   */
+  const ESCALATE: Config = Object.assign({}, ACTIVE, { l2: 2, l3: 3, tailTurns: 1, tailTokens: 1 })
 
   it('escalates from the L3 ultimatum to a forced round where only compress_context runs', async () => {
     let approvals = 0
@@ -337,6 +399,23 @@ describe('escalation', () => {
     expect(hintsOf(agent.session)).toEqual([])
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
     expect(seen).toHaveLength(2)
+  })
+
+  it('hands over to native fallback when a forced round has an empty manifest and no old summary', async () => {
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc(Array.from({ length: 8 }, () => recorder(seen)), {
+      config: Object.assign({}, ACTIVE, { tailTurns: 99 }),
+    })
+    const agent = await h.agent('forced-empty')
+    await h.say(agent, 'hello')
+    const runtime = runtimeOf(agent.session)
+    runtime.forced = true
+    await h.say(agent, 'again')
+
+    // 强制轮没有可列的清单，也没有旧摘要可并入强压：不等三次失败，直接交给原生兜底。
+    expect(runtime).toMatchObject({ forced: false, fallback: true })
+    expect(hintsOf(agent.session).some(text => text.includes(FORCED_COMPRESSION_INSTRUCTION))).toBe(false)
+    expect(compressionsOf(agent.session)).toEqual([])
   })
 
   it('hands over to compaction-basic at idle once three forced rounds fail', async () => {
@@ -673,7 +752,8 @@ describe('invariants', () => {
     expect(toolsOf(seen[1])).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
   })
 
-  const STUBBED: Config = Object.assign({}, ACTIVE, { l2: 8, l3: 10, tailTurns: 1 })
+  // 尾部保护收紧到 1 轮 / 1K：后半段的三次强制失败要靠非空清单，空清单会直接走兜底。
+  const STUBBED: Config = Object.assign({}, ACTIVE, { l2: 8, l3: 10, tailTurns: 1, tailTokens: 1 })
 
   it('keeps the native fallback working after a tool pair is stubbed', async () => {
     const seen: GenerateOptions[] = []

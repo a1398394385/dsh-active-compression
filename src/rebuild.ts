@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { SessionSeq, isSurfaceEvent, type SurfaceEvent, type SurfaceOp } from '@deepseek-ai/dsh-session'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema } from './projection.ts'
+import { ACC_TOOL_NAMES } from './blocks.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 
@@ -70,6 +71,8 @@ export interface AccFoldState {
   expect: number
   /** 是否存在不完整的压缩写入组；为 true 后本会话的 ACC 停用。 */
   broken: boolean
+  /** ACC 自己工具的 callId（来自 tool/call 事件）：它们不进清单，成功压缩时清走。 */
+  accCallIds: string[]
 }
 
 const nodeSchema = z.object({
@@ -91,6 +94,7 @@ const foldStateSchema = z.object({
   step: z.number(),
   expect: z.number(),
   broken: z.boolean(),
+  accCallIds: z.array(z.string()),
 }).strict()
 
 /** 不产生可压缩块的 user 消息来源：ACC 摘要、ACC 提示与原生压缩的检查点。 */
@@ -193,15 +197,19 @@ function foldNode(state: AccFoldState, event: SurfaceEvent, op: SurfaceOp, stub:
  */
 export const accFoldProjectionDefinition = {
   key: 'activeCompression',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: foldStateSchema,
-  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false }),
+  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [] }),
   apply: (state, event) => {
     if (event.type === 'turn/start') {
       return state.turn === event.data.turn ? state : { ...state, turn: event.data.turn }
     }
     if (event.type === 'step/start') {
       return state.step === event.data.step ? state : { ...state, step: event.data.step }
+    }
+    // ACC 工具名只存在于 tool/call 事件上；记下 callId 才能把后来的结果（含孤儿结果）认出来。
+    if (event.type === 'tool/call' && ACC_TOOL_NAMES.has(event.data.name)) {
+      state = { ...state, accCallIds: [...state.accCallIds, event.data.callId] }
     }
     const record = pluginRecordOf(event)
     if (record?.type === ACC_COMPRESS_RECORD_TYPE) {

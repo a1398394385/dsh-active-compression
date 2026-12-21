@@ -48,7 +48,7 @@ function fold(events: readonly SessionEvent[]): AccFoldState {
 
 describe('acc fold projection', () => {
   it('starts empty and assigns short-number slots in surface order', () => {
-    expect(init()).toEqual({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false })
+    expect(init()).toEqual({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [] })
     const session = createSession('slots')
     writeSystem(session)
     writeTurn(session, 1, { prompt: 'hi', reasoning: 'think', text: 'answer', tools: [['read', 'ok']] })

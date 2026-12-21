@@ -15,7 +15,7 @@ import type { ContentBlock, Message, MessageSourceMap, ToolResultMessage } from 
 import { createDeveloperMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import { SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
-import type { AccBlock, AccEntry, AccPricing, AccView } from './blocks.ts'
+import { ACC_TOOL_NAMES, type AccBlock, type AccEntry, type AccPricing, type AccView } from './blocks.ts'
 import type { AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
 import type { AccFoldState, AccNode, ToolResultRest } from './rebuild.ts'
 
@@ -136,6 +136,7 @@ function removedSpans(
  * @param placement - 写入空节点时使用的 turn 与 step。
  * @param tokensBefore - 压缩前的请求总量。
  * @param pricing - 启发式计价。
+ * @param thinkingMode - with-tools 下推理块不单列，只随同消息的整组工具调用一起回收。
  * @returns 声明数据、待提交的事件序列与被压块。
  */
 export function planWrites(
@@ -149,6 +150,7 @@ export function planWrites(
   placement: { turn: number; step: number },
   tokensBefore: number,
   pricing: AccPricing,
+  thinkingMode: 'independent' | 'with-tools' = 'independent',
 ): AccWritePlan {
   const strong = method === 'strong'
   const targets = new Set(compressed)
@@ -162,26 +164,62 @@ export function planWrites(
   for (const entry of view.entries) {
     if (entry.message.role === 'tool') resultsByCall.set(entry.message.toolCallId, entry)
   }
+  // ACC 自己的工具调用与结果在下一次成功压缩时随调用方一起清走：它是调用方整条移除的一部分，
+  // 因此 keep、尾部保护以及尚未回执的普通调用都会阻止它（普通块的保护靠 targets 判断）。
+  // 普通压缩只碰最后一个摘要之后的调用；冻结区里的旧 ACC 对交给强压缩。
+  const accCallIds = new Set(fold.accCallIds)
+  const accCallIdsInView = new Set<string>()
+  for (const entry of view.entries) {
+    if (entry.message.role !== 'assistant') continue
+    for (const block of entry.message.content) {
+      if (block.type === 'tool-call' && (accCallIds.has(block.id) || ACC_TOOL_NAMES.has(block.name))) accCallIdsInView.add(block.id)
+    }
+  }
+  const inAccCleanupScope = (index: number): boolean => index > view.zoneEdge || strong
+  const accCallIdsToDrop = new Set<string>()
+  for (const [index, entry] of view.entries.entries()) {
+    if (!inAccCleanupScope(index) || entry.message.role !== 'assistant') continue
+    for (const block of entry.message.content) {
+      if (block.type === 'tool-call' && accCallIdsInView.has(block.id) && resultsByCall.has(block.id)) {
+        accCallIdsToDrop.add(block.id)
+      }
+    }
+  }
 
   // 第一遍决定哪些调用方整条移除：删完只剩工具调用，且这些调用回答的结果全部离开 surface。
   // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩。
   const callersToRemove = new Set<SessionSeq>()
   const knownCalls = new Set<string>()
-  for (const entry of view.entries) {
+  for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'assistant') continue
     for (const block of entry.message.content) {
       if (block.type === 'tool-call') knownCalls.add(block.id)
     }
-    const dropReasoning = entry.blocks.some(block => block.ref.part === 'reasoning' && targets.has(blockId(block.ref.seq, 'reasoning')))
+    // with-tools 下推理块不进清单，只有整组工具调用都能离开时才随它们一起回收；保护区内的条目除外。
+    const reasoningFollowsTools = thinkingMode === 'with-tools'
+      && !view.protectedIndices.has(index)
+      && entry.message.content.some(block => block.type === 'tool-call')
+    const dropReasoning = reasoningFollowsTools
+      || entry.blocks.some(block => block.ref.part === 'reasoning' && targets.has(blockId(block.ref.seq, 'reasoning')))
     const dropText = entry.blocks.some(block => block.ref.part === 'text' && targets.has(blockId(block.ref.seq, 'text')))
     const rest = remainingBlocks(entry.message, dropReasoning, dropText)
-    const resultsLeave = entry.message.content.every((block) => {
+      .filter(block => block.type !== 'tool-call' || !accCallIdsToDrop.has(block.id))
+    const resultsLeave = rest.every((block) => {
       if (block.type !== 'tool-call') return true
       const result = resultsByCall.get(block.id)
-      // 没有结果节点的调用（源视图里的配对缺口）没有东西需要留下。
-      return result === undefined || result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      // 结果尚未落盘的调用（例如正在执行的 compress_context）不能当成“结果已经离开”。
+      if (result === undefined) return false
+      return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
     })
     if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
+  }
+  // 没有调用方的 ACC 孤儿结果（源视图配对缺口）在可清理范围内照常清走。
+  const accResultSeqsToRemove = new Set<SessionSeq>()
+  for (const [index, entry] of view.entries.entries()) {
+    if (entry.message.role !== 'tool' || !inAccCleanupScope(index)) continue
+    if (accCallIds.has(entry.message.toolCallId) && !accCallIdsInView.has(entry.message.toolCallId)) {
+      accResultSeqsToRemove.add(entry.node.seq)
+    }
   }
 
   const removed = new Set<SessionSeq>()
@@ -213,6 +251,10 @@ export function planWrites(
       continue
     }
     if (entry.message.role === 'tool') {
+      if (accResultSeqsToRemove.has(entry.node.seq)) {
+        removed.add(entry.node.seq)
+        continue
+      }
       // 调用方留下的结果不置空，换成残桩，调用与结果仍然成对；没有调用方的结果
       // （源视图里的配对缺口）没有调用需要配对，照常整节点移除。
       if (dropped.length > 0) {
@@ -228,6 +270,15 @@ export function planWrites(
         supersedes.push(entry.node.seq)
         supersededTokens += entry.tokens
       }
+    }
+  }
+
+  // ACC 块不在清单里，清走它们省下的 token 单独从 tokensAfter 里扣；已被 targets 计过的不重复扣。
+  let accRemovedTokens = 0
+  for (const entry of view.entries) {
+    if (entry.message.role !== 'tool' || !removed.has(entry.node.seq) || !accCallIds.has(entry.message.toolCallId)) continue
+    for (const block of entry.blocks) {
+      if (!targets.has(blockId(block.ref.seq, block.ref.part))) accRemovedTokens += block.tokens
     }
   }
 
@@ -265,7 +316,7 @@ export function planWrites(
     degradedAppend: hostSeq === null,
     depth,
     tokensBefore,
-    tokensAfter: Math.max(0, tokensBefore - tokens - supersededTokens + summaryTokens + stubTokens),
+    tokensAfter: Math.max(0, tokensBefore - tokens - supersededTokens + summaryTokens + stubTokens - accRemovedTokens),
     summaryTokens,
     supersedes,
   }

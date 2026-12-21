@@ -320,11 +320,12 @@ describe('planWrites', () => {
     expect(foldOf(session)).toMatchObject({ broken: false, expect: 0 })
   })
 
-  it('removes a caller whose call has no result node to take along', () => {
+  it('leaves a caller whose call has no result node in place (pending result)', () => {
     const session = createSession('orphan-call')
     writeSystem(session)
     writeTurn(session, 1, { prompt: 'one', text: 'say', tools: [['read', 'a']] })
     // 源视图里的另一种配对缺口：结果节点已不在 surface 上，调用却还在。
+    // 结果缺位也可能是调用正在执行、结果尚未落盘，所以不能当成“结果已经离开”。
     const view = viewOf(session)
     const resultSeq = must(view.entries.find(entry => entry.message.role === 'tool')?.node.seq)
     const orphaned: AccView = {
@@ -345,7 +346,13 @@ describe('planWrites', () => {
       0,
       pricing,
     )
-    expect(result.data).toMatchObject({ hostSeq: 4, voidedRanges: [], stubbedResults: [], rewrites: [], degradedAppend: false })
+    expect(result.data).toMatchObject({
+      hostSeq: null,
+      voidedRanges: [],
+      stubbedResults: [],
+      rewrites: [{ seq: 4, dropReasoning: false, dropText: true }],
+      degradedAppend: true,
+    })
   })
 
   it('voids an orphaned result without rewriting a caller', () => {
@@ -364,5 +371,165 @@ describe('planWrites', () => {
     const result = planWrites(orphaned, foldOf(session), view.blocks, new Set(['6']), 'normal', false, 'body', { turn: 1, step: 1 }, 0, pricing)
     expect(result.data).toMatchObject({ hostSeq: 6, voidedRanges: [], rewrites: [], degradedAppend: false })
     expect(result.data.compressedBlockIds).toEqual(['6'])
+  })
+
+  it('keeps a kept read result in a mixed ACC batch', () => {
+    const session = createSession('acc-mixed-keep')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say one', tools: [['context_status', 'dashboard'], ['read', 'kept result']] })
+    const view = viewOf(session)
+    const read = view.blocks.find(block => block.ref.part === 'tool' && block.intent.startsWith('read:'))
+    if (read === undefined) throw new Error('fixture: no read block')
+    const compressed = view.blocks
+      .filter(block => block !== read && !block.intent.startsWith('context_status:'))
+      .map(block => blockId(block.ref.seq, block.ref.part))
+    commit(session, plan(session, compressed))
+    const derived = session.deriveMessages()
+    // read 结果被 keep 后，同一个混合消息里的 ACC 调用与结果也不能被单独清走。
+    expect(derived.some(message => message.role === 'tool' && message.toolCallId === 'call-1-1')).toBe(true)
+    expect(derived.some(message => message.role === 'tool' && message.toolCallId === 'call-1-0')).toBe(true)
+    expect(derived.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.id === 'call-1-0'))).toBe(true)
+    const tail = session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(session, tail)).toBe(true)
+  })
+
+  it('removes a mixed ACC batch only when its ordinary tool results are compressed too', () => {
+    const session = createSession('acc-mixed-all')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say one', tools: [['context_status', 'dashboard'], ['read', 'gone result']] })
+    const view = viewOf(session)
+    const all = view.blocks
+      .filter(block => !block.intent.startsWith('context_status:'))
+      .map(block => blockId(block.ref.seq, block.ref.part))
+    commit(session, plan(session, all))
+    const derived = session.deriveMessages()
+    expect(derived.some(message => message.role === 'tool')).toBe(false)
+    expect(derived.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call'))).toBe(false)
+    const tail = session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(session, tail)).toBe(true)
+  })
+
+  it('removes an ACC-only caller together with its result on a successful compression', () => {
+    const session = createSession('acc-cleanup')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', tools: [['context_status', 'dashboard']] })
+    writeTurn(session, 2, { prompt: 'two', text: 'reply two' })
+    const target = viewOf(session).blocks.find(block => block.ref.part === 'user')
+    if (target === undefined) throw new Error('fixture: no user block')
+    commit(session, plan(session, [blockId(target.ref.seq, target.ref.part)]))
+    const derived = session.deriveMessages()
+    expect(derived.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.name === 'context_status'))).toBe(false)
+    expect(derived.some(message => message.role === 'tool' && message.toolCallId === 'call-1-0')).toBe(false)
+    const tail = session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(session, tail)).toBe(true)
+  })
+
+  it('leaves ACC pairs in the frozen prefix untouched by a normal compression', () => {
+    const session = createSession('acc-frozen')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say one', tools: [['context_status', 'dashboard']] })
+    // 升级前的日志：旧摘要之前还留着 ACC 工具对。
+    const oldSummary = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'older summary' }],
+      source: { kind: 'acc-summary', depth: 1, method: 'normal' },
+    }), { surfaceOp: 'append' }).seq
+    writeTurn(session, 2, { prompt: 'two', text: 'reply two' })
+
+    const config = { tailTurns: 0, tailTokens: 0, tailUserMessages: 0 }
+    const view = viewOf(session, config)
+    const target = view.candidates.find(block => block.ref.seq > oldSummary)
+    if (target === undefined) throw new Error('fixture: no candidate after the old summary')
+    const fold = foldOf(session)
+    const result = planWrites(view, fold, view.blocks, new Set([blockId(target.ref.seq, target.ref.part)]), 'normal', false, 'body', { turn: fold.turn, step: fold.step }, 5_000, pricing)
+    expect(result.data.hostSeq ?? 0).toBeGreaterThan(oldSummary)
+    commit(session, result)
+    const derived = session.deriveMessages()
+    expect(derived.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.name === 'context_status'))).toBe(true)
+    expect(derived.some(message => message.role === 'tool' && message.toolCallId === 'call-1-0')).toBe(true)
+  })
+
+  it('keeps a mixed ACC batch when an ordinary tool call has not landed its result yet', () => {
+    const session = createSession('acc-mixed-pending')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say one', tools: [['context_status', 'dashboard'], ['read', 'later']] })
+    const view = viewOf(session)
+    const readResultSeq = must(view.entries.find(entry => entry.message.role === 'tool' && entry.message.toolCallId === 'call-1-1')?.node.seq)
+    const pending: AccView = {
+      ...view,
+      entries: view.entries.filter(entry => entry.node.seq !== readResultSeq),
+      blocks: view.blocks.filter(block => block.ref.seq !== readResultSeq),
+    }
+    const compressed = new Set(pending.blocks
+      .filter(block => block.ref.part !== 'tool' || !block.intent.startsWith('read:'))
+      .filter(block => !block.intent.startsWith('context_status:'))
+      .map(block => blockId(block.ref.seq, block.ref.part)))
+    const fold = foldOf(session)
+    const result = planWrites(pending, fold, pending.blocks, compressed, 'normal', false, 'body', { turn: fold.turn, step: fold.step }, 5_000, pricing)
+    commit(session, result)
+    // 结果还没落盘的 read 调用还在：它的回执日后落盘时仍有调用方。
+    expect(session.deriveMessages().some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.id === 'call-1-1'))).toBe(true)
+    expect(session.deriveMessages().some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.id === 'call-1-0'))).toBe(true)
+  })
+
+  it('lets reasoning follow the ACC tool group in with-tools mode', () => {
+    const session = createSession('acc-with-tools')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', reasoning: 'think', text: 'say', tools: [['context_status', 'dashboard']] })
+    const view = viewOf(session, { thinkingMode: 'with-tools', tailTurns: 0, tailTokens: 0, tailUserMessages: 0 })
+    expect(view.candidates.map(block => block.ref.part)).not.toContain('reasoning')
+    const target = view.candidates.find(block => block.ref.part === 'text')
+    if (target === undefined) throw new Error('fixture: no text candidate')
+    const fold = foldOf(session)
+    const result = planWrites(view, fold, view.blocks, new Set([blockId(target.ref.seq, target.ref.part)]), 'normal', false, 'body', { turn: fold.turn, step: fold.step }, 5_000, pricing, 'with-tools')
+    commit(session, result)
+    const derived = session.deriveMessages()
+    expect(derived.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'reasoning'
+        || (block.type === 'tool-call' && block.name === 'context_status')))).toBe(false)
+    expect(derived.some(message => message.role === 'tool' && message.toolCallId === 'call-1-0')).toBe(false)
+    const tail = session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(session, tail)).toBe(true)
+  })
+
+  it('keeps an in-flight compress_context call whose result has not landed yet', () => {
+    const session = createSession('acc-inflight')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say one', tools: [['context_status', 'dashboard']] })
+    session.append('turn/start', { turn: 2 })
+    session.append('step/start', { turn: 2, step: 1 })
+    const callId = brandString<ToolCallId>('call-2-0')
+    const args = JSON.stringify({ keep: [], summary: 'folded' })
+    session.append('assistant/message', {
+      turn: 2,
+      step: 1,
+      stream: [],
+      usage: { inputTokens: 10, outputTokens: 4 },
+      message: createAssistantMessage({ content: [{ type: 'tool-call', id: callId, name: 'compress_context', arguments: args }], source: ROUTE }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn: 2, step: 1, callId, name: 'compress_context', arguments: args })
+    const target = viewOf(session).blocks.find(block => block.ref.part === 'user')
+    if (target === undefined) throw new Error('fixture: no user block')
+    commit(session, plan(session, [blockId(target.ref.seq, target.ref.part)]))
+    // 结果在压缩之后才落盘。
+    session.append('tool/result', {
+      turn: 2,
+      step: 1,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: '{"ok":true}' }], isError: false }),
+    }, { surfaceOp: 'append' })
+    const tail = session.surface.nodes.at(-1)
+    if (tail === undefined) throw new Error('fixture: empty surface')
+    expect(toolPairingBalancedAfter(session, tail)).toBe(true)
+    expect(session.deriveMessages().some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call' && block.id === callId))).toBe(true)
   })
 })

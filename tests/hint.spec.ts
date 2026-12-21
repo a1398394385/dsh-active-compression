@@ -22,13 +22,14 @@ function fields(rest: Partial<AccStatusFields> = {}): AccStatusFields {
     activeTokens: 900,
     projectedTokens: 300,
     activeBlocks: 4,
+    exemptBlocks: 0,
     manifestText: 'b1 | 50 | 2t | intent',
     ...rest,
   }
 }
 
-const ROW = '[compress-hint] tier=L1 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4'
-const STATUS_ROW = '[context-status] tier=L1 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4'
+const ROW = '[compress-hint] tier=L1 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0'
+const STATUS_ROW = '[context-status] tier=L1 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0'
 const POINTER = "Compression manifest: call the context_status tool to list this round's candidate blocks (short ids)."
 const FORCED_POINTER = "Compression manifest: the context_status return above lists this round's candidate blocks (short ids) — compress from it now."
 
@@ -36,7 +37,7 @@ describe('renderEphemeral', () => {
   it('renders the status row, the tier instruction, and the manifest pointer', () => {
     expect(renderEphemeral(fields(), p)).toBe([ROW, TIER_INSTRUCTIONS.L1(p), POINTER].join('\n'))
     expect(renderEphemeral(fields({ tier: 'none' }), p)).toBe([
-      '[compress-hint] tier=none compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4',
+      '[compress-hint] tier=none compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0',
       POINTER,
     ].join('\n'))
   })
@@ -60,7 +61,7 @@ describe('renderEphemeral', () => {
 
   it('turns a forced round into the forced instruction with the forced pointer', () => {
     expect(renderEphemeral(fields(), p, true)).toBe([
-      '[compress-hint] tier=L1 compress=strong zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4',
+      '[compress-hint] tier=L1 compress=strong zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0',
       FORCED_COMPRESSION_INSTRUCTION,
       STRONG_ZONE_INSTRUCTION,
       FORCED_POINTER,
@@ -71,7 +72,7 @@ describe('renderEphemeral', () => {
 describe('renderMilestone', () => {
   it('stamps the milestone at the end of the status row', () => {
     expect(renderMilestone(fields({ tier: 'L2' }), p, 3)).toBe([
-      '[compress-hint] tier=L2 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 milestone=3/10',
+      '[compress-hint] tier=L2 compress=normal zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0 milestone=3/10',
       TIER_INSTRUCTIONS.L2(p),
       POINTER,
     ].join('\n'))
@@ -90,7 +91,7 @@ describe('renderStatus', () => {
 
   it('switches the manifest pointer to the forced wording', () => {
     expect(renderStatus(fields(), p, true)).toBe([
-      '[context-status] tier=L1 compress=strong zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4',
+      '[context-status] tier=L1 compress=strong zone=100 tokens active=900 tokens projected=300 tokens activeBlocks=4 exemptBlocks=0',
       FORCED_COMPRESSION_INSTRUCTION,
       STRONG_ZONE_INSTRUCTION,
       'Current compression manifest (largest first; bN | tokens | age in user turns, 0t=current | preview). compress_context folds exactly the UNKEPT blocks of this list — keep ids must come from it, and one successful compress consumes it. Compress from this list now:',

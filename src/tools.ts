@@ -75,7 +75,7 @@ function scopeOf(exec: ToolRunContext, deps: AccToolDeps): ToolScope {
   const runtime = runtimeOf(session)
   // 工具只在一步的 tool-call 之后执行，最后一条 assistant 消息就是本步实际使用的模型。
   const route = currentRoute(session)
-  const snapshot = takeSnapshot(session, fold, deps.config, runtime.anchor, route)
+  const snapshot = takeSnapshot(session, fold, deps.config, runtime.anchor, route, runtime.forced)
   return { session, fold, runtime, snapshot }
 }
 

@@ -9,6 +9,7 @@ import {
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
   ACC_IMAGE_DEFAULTS,
+  ACC_MANIFEST_RENDER_BUDGET_MIN,
   tokenBudget,
   type AccParams,
   type TokenUnit,
@@ -45,7 +46,7 @@ export interface Config {
   summaryBudgetMax?: number
   /** Unit of summaryBudgetMax. */
   summaryBudgetMaxUnit?: TokenUnit
-  /** 每轮 `context_status` 清单的渲染 token 预算；超出预算的较小块本轮豁免。 */
+  /** 每轮 `context_status` 清单的渲染 token 预算；超出预算的较小块本轮豁免。低于 1024 会被钳到 1024。 */
   manifestRenderBudget?: number
   /** Divisor applied to the folded tokens to derive the summary token budget. */
   summaryDivisor?: number
@@ -177,7 +178,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     minCompressUnit: config.minCompressUnit ?? 'percent',
     summaryBudgetMax: config.summaryBudgetMax ?? defaults.summaryBudgetMax,
     summaryBudgetMaxUnit: config.summaryBudgetMaxUnit ?? 'percent',
-    manifestRenderBudget: config.manifestRenderBudget ?? defaults.manifestRenderBudget,
+    manifestRenderBudget: Math.max(ACC_MANIFEST_RENDER_BUDGET_MIN, config.manifestRenderBudget ?? defaults.manifestRenderBudget),
     summaryDivisor: config.summaryDivisor ?? ACC_DEFAULT_PARAMS.summaryDivisor,
     tailTurns: config.tailTurns ?? ACC_DEFAULT_PARAMS.tailTurns,
     tailTokens: config.tailTokens ?? defaults.tailTokens,

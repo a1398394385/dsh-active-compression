@@ -5,7 +5,9 @@ import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { z } from 'zod'
 import { paramsFor, resolveConfig, type Config, type ResolvedConfig } from '../src/config.ts'
 import { AccCompactionError } from '../src/error.ts'
-import { computeRoundPlan, computeSummaryBudget } from '../src/plan.ts'
+import { renderStatus, renderStatusHeader } from '../src/hint.ts'
+import { pricing } from '../src/measure.ts'
+import { ACC_MANIFEST_RENDER_BUDGET_MIN, computeRoundPlan, computeSummaryBudget } from '../src/plan.ts'
 import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema } from '../src/projection.ts'
 import {
   compressContext,
@@ -65,7 +67,7 @@ const FIXED_UNITS: Partial<Config> = {
   tailTokensUnit: 'fixed',
 }
 
-function fixture(config: Config = {}): Fixture {
+function fixture(config: Config = {}, forced = false): Fixture {
   const resolved = resolveConfig(budget(Object.assign({
     l1: 200,
     l2: 400,
@@ -84,8 +86,21 @@ function fixture(config: Config = {}): Fixture {
   writeTurn(session, 4, { prompt: 'current turn' })
   const fold = foldOf(session)
   const runtime = runtimeOf(session)
-  const snapshot = atTotal(takeSnapshot(session, fold, resolved, null, ROUTE), 2_000)
+  const snapshot = atTotal(takeSnapshot(session, fold, resolved, null, ROUTE, forced), 2_000)
   return { session, fold, runtime, snapshot, config: resolved }
+}
+
+/** 三十轮对话、上百个候选块：1024 的预算也放不全，用来看预算边界。 */
+function crowded(budget = ACC_MANIFEST_RENDER_BUDGET_MIN, forced = false): { snapshot: AccSnapshot; runtime: AccRuntime } {
+  const session = createSession('crowded')
+  writeSystem(session)
+  for (let turn = 1; turn <= 30; turn += 1) {
+    writeTurn(session, turn, { prompt: bulk('p', 100), text: bulk('r', 100) })
+  }
+  return {
+    snapshot: takeSnapshot(session, foldOf(session), resolveConfig({ manifestRenderBudget: budget }), null, ROUTE, forced),
+    runtime: runtimeOf(session),
+  }
 }
 
 /** 把快照的总量换成指定值，档位随之重算；保险线默认不存在。 */
@@ -155,17 +170,47 @@ describe('takeSnapshot', () => {
       activeTokens: candidateTokens + snapshot.view.protectedBlocks.reduce((sum, block) => sum + block.tokens, 0),
       projectedTokens: snapshot.projected,
       activeBlocks: snapshot.view.blocks.length,
+      exemptBlocks: snapshot.manifest.exempt,
       manifestText: snapshot.manifest.text,
     })
   })
 
-  it('limits the manifest by the configured render budget', () => {
+  it('clamps a tiny configured render budget to the hard floor', () => {
     const tight = fixture({ manifestRenderBudget: 1 })
-    expect(tight.snapshot.manifest.numbers).toHaveLength(1)
-    expect(tight.snapshot.manifest.exempt).toBe(4)
+    expect(tight.config.manifestRenderBudget).toBe(ACC_MANIFEST_RENDER_BUDGET_MIN)
+    expect(tight.snapshot.params.manifestRenderBudget).toBe(ACC_MANIFEST_RENDER_BUDGET_MIN)
+    // 1024 足以放下头部与 fixture 的 5 行候选，不再出现“预算一低清单就全空”。
+    expect(tight.snapshot.manifest.numbers.map(number => `b${number}`)).toEqual(LISTED)
+    expect(tight.snapshot.manifest.exempt).toBe(0)
     const roomy = fixture({ manifestRenderBudget: 8_000 })
     expect(roomy.snapshot.manifest.numbers.map(number => `b${number}`)).toEqual(LISTED)
     expect(roomy.snapshot.manifest.exempt).toBe(0)
+  })
+
+  it('charges the status header to the manifest budget and shows the exempt count', () => {
+    const { snapshot, runtime } = crowded()
+    const fields = statusFields(snapshot)
+    const headerTokens = pricing.text(renderStatusHeader({
+      ...fields,
+      manifestText: '',
+      exemptBlocks: snapshot.view.candidates.length,
+    }, snapshot.params))
+    expect(snapshot.manifest.exempt).toBeGreaterThan(0)
+    expect(snapshot.manifest.numbers.length).toBeGreaterThan(0)
+    expect(statusText(snapshot, runtime, false)).toContain(`exemptBlocks=${snapshot.manifest.exempt}`)
+    expect(pricing.text(statusText(snapshot, runtime, false))).toBeLessThanOrEqual(snapshot.params.manifestRenderBudget)
+    // 清单文本只拿到预算扣掉头部后的那部分。
+    expect(pricing.text(snapshot.manifest.text)).toBeLessThanOrEqual(snapshot.params.manifestRenderBudget - headerTokens)
+  })
+
+  it('prices the manifest against the actual forced-render header in a forced round', () => {
+    const normal = crowded().snapshot
+    const forced = crowded(ACC_MANIFEST_RENDER_BUDGET_MIN, true).snapshot
+    // 同一预算下强制轮头部更贵：普通轮留下的清单不能原样复用到强制渲染。
+    expect(forced.manifest.numbers.length).toBeLessThan(normal.manifest.numbers.length)
+    expect(forced.manifest.numbers.length).toBeGreaterThan(0)
+    expect(pricing.text(renderStatus(statusFields(normal), normal.params, false))).toBeLessThanOrEqual(normal.params.manifestRenderBudget)
+    expect(pricing.text(renderStatus(statusFields(forced), forced.params, true))).toBeLessThanOrEqual(forced.params.manifestRenderBudget)
   })
 
   it('refuses a session whose compression writes are incomplete', () => {
@@ -310,6 +355,36 @@ describe('compressContext', () => {
     expect(() => compressContext(session, foldOf(session), nextSnapshot, runtime, ['b1'], 'next', false))
       .toThrow(expect.objectContaining(failure('ACC_SUMMARY_OVER_BUDGET')))
     expect(session.snapshotEvents().length).toBe(before)
+  })
+
+  it('lets a with-tools ACC tool group take its unlisted reasoning with it', () => {
+    const resolved = resolveConfig(budget(Object.assign({
+      ...FIXED_UNITS,
+      thinkingMode: 'with-tools',
+      l1: 0,
+      l2: 100_000,
+      l3: 200_000,
+      target: 100_000,
+      minCompress: 1,
+      summaryBudgetMax: 8,
+      tailTurns: 0,
+      tailTokens: 0,
+      tailUserMessages: 0,
+    })))
+    const session = createSession('with-tools-runtime')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: bulk('p', 100), reasoning: bulk('k', 50), text: bulk('t', 100), tools: [['context_status', 'dashboard']] })
+    const fold = foldOf(session)
+    const snapshot = takeSnapshot(session, fold, resolved, null, ROUTE)
+    const runtime = runtimeOf(session)
+    runtime.manifest = freshManifest(snapshot)
+    expect(snapshot.view.candidates.map(block => block.ref.part)).not.toContain('reasoning')
+    const result = compressResult.parse(JSON.parse(compressContext(session, fold, snapshot, runtime, [], 'folded', false)))
+    expect(result.ok).toBe(true)
+    const after = session.deriveMessages()
+    expect(after.some(message => message.role === 'assistant'
+      && message.content.some(block => block.type === 'reasoning' || block.type === 'tool-call'))).toBe(false)
+    expect(after.some(message => message.role === 'tool')).toBe(false)
   })
 
   it('rejects a keep set over target', () => {

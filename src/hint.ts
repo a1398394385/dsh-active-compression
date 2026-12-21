@@ -17,6 +17,8 @@ export interface AccStatusFields {
   activeTokens: number
   projectedTokens: number
   activeBlocks: number
+  /** 因清单渲染预算不足而本轮豁免的块数。 */
+  exemptBlocks: number
   manifestText: string
 }
 
@@ -64,7 +66,7 @@ function statusPointer(forced: boolean): string {
  */
 export function statusRow(fields: AccStatusFields, marker: string, forced = false): string {
   const method = forced ? 'strong' : fields.method
-  return `${marker} tier=${fields.tier} compress=${method} zone=${fields.zoneTokens} tokens active=${fields.activeTokens} tokens projected=${fields.projectedTokens} tokens activeBlocks=${fields.activeBlocks}`
+  return `${marker} tier=${fields.tier} compress=${method} zone=${fields.zoneTokens} tokens active=${fields.activeTokens} tokens projected=${fields.projectedTokens} tokens activeBlocks=${fields.activeBlocks} exemptBlocks=${fields.exemptBlocks}`
 }
 
 const MANIFEST_PREAMBLE_HEAD
@@ -113,6 +115,23 @@ export function renderMilestone(fields: AccStatusFields, params: AccParams, mile
 }
 
 /**
+ * 状态面板的头部：状态行、档位指令、强力说明与清单前言，不含清单正文。
+ * @param fields - 本轮状态。
+ * @param params - 档位参数。
+ * @param forced - 是否强制轮。
+ * @returns 面板头部文本。
+ */
+export function renderStatusHeader(fields: AccStatusFields, params: AccParams, forced = false): string {
+  return [
+    statusRow(fields, '[context-status]', forced),
+    forced ? FORCED_COMPRESSION_INSTRUCTION : fields.tier === 'none' ? '' : TIER_INSTRUCTIONS[fields.tier](params),
+    forced || fields.method === 'strong' ? STRONG_ZONE_INSTRUCTION : '',
+    fields.pendingStrong ? PENDING_STRONG_NOTE : '',
+    manifestPreamble(forced),
+  ].filter(line => line !== '').join('\n')
+}
+
+/**
  * 状态面板：context_status 的返回，也是强制轮随提示送达的清单。
  * @param fields - 本轮状态。
  * @param params - 档位参数。
@@ -120,12 +139,5 @@ export function renderMilestone(fields: AccStatusFields, params: AccParams, mile
  * @returns 面板文本。
  */
 export function renderStatus(fields: AccStatusFields, params: AccParams, forced = false): string {
-  return [
-    statusRow(fields, '[context-status]', forced),
-    forced ? FORCED_COMPRESSION_INSTRUCTION : fields.tier === 'none' ? '' : TIER_INSTRUCTIONS[fields.tier](params),
-    forced || fields.method === 'strong' ? STRONG_ZONE_INSTRUCTION : '',
-    fields.pendingStrong ? PENDING_STRONG_NOTE : '',
-    manifestPreamble(forced),
-    fields.manifestText,
-  ].filter(line => line !== '').join('\n')
+  return [renderStatusHeader(fields, params, forced), fields.manifestText].filter(line => line !== '').join('\n')
 }

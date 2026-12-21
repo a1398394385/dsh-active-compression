@@ -79,6 +79,20 @@ describe('buildView', () => {
     expect(result.lastSummary).toBeUndefined()
   })
 
+  it('never lists ACC tool calls or results as candidates', () => {
+    const session = createSession('blocks-acc')
+    writeSystem(session)
+    writeTurn(session, 1, { prompt: 'one', text: 'say', tools: [['read', 'kept'], ['context_status', 'dashboard']] })
+    writeTurn(session, 2, { prompt: 'two', text: 'again', tools: [['compress_context', '{"ok":true}']] })
+    expect(foldOf(session).accCallIds).toEqual(['call-1-1', 'call-2-0'])
+    const result = view(session)
+    // 块视图照旧持有全部块（tokens 与计数要算它们），但 ACC 工具永不进候选/清单。
+    expect(result.blocks.filter(block => block.ref.part === 'tool').map(block => block.intent.split(':')[0]))
+      .toEqual(['read', 'context_status', 'compress_context'])
+    const open = view(session, { tailTurns: 0, tailTokens: 0 })
+    expect(open.candidates.filter(block => block.ref.part === 'tool').map(block => block.intent)).toEqual(['read: {}'])
+  })
+
   it('prices a tool result without its call by the result alone', () => {
     const session = createSession('orphan')
     writeTurn(session, 1, { prompt: 'one', text: 'say', tools: [['read', 'the result text']] })
@@ -228,13 +242,13 @@ describe('renderManifest', () => {
     expect(renderManifest([], counting, 10_000)).toEqual({ text: '', numbers: [], exempt: 0 })
   })
 
-  it('exempts the smallest blocks once the render budget is used up but always lists the first', () => {
+  it('exempts every block that does not fit, including the first when the budget is too small', () => {
     // 每行 19 个字符即 19 token：预算 40 放得下前两行，放不下第三行。
     const ranked = renderManifest([block(1, 10, 'short'), block(2, 30, 'short'), block(3, 30, 'short'), block(4, 20, 'short')], counting, 40)
     expect(ranked.text).toBe('b2 | 30 | 0t | short\nb3 | 30 | 0t | short')
     expect(ranked.numbers).toEqual([2, 3])
     expect(ranked.exempt).toBe(2)
-    const only = renderManifest([block(9, 1, 'intent')], counting, 1)
-    expect(only).toMatchObject({ numbers: [9], exempt: 0 })
+    // 预算连首行都放不下时清单为空，不挤占超额的文本。
+    expect(renderManifest([block(9, 1, 'intent')], counting, 1)).toEqual({ text: '', numbers: [], exempt: 1 })
   })
 })

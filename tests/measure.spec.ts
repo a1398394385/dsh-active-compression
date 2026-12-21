@@ -104,8 +104,8 @@ describe('totalTokens', () => {
     // 锚点事件已不在日志里，按分支被替换处理。
     expect(totalTokens(session, anchor({ seq: session.seq }), ROUTE)).toBe(local)
     expect(totalTokens(session, anchor({ seq: session.seq - 1 }), ROUTE)).toBe(1_000 + local - 800)
-    // 外推结果不为负。
-    expect(totalTokens(session, anchor({ promptTokens: 1, local: 1_000_000 }), ROUTE)).toBe(0)
+    // 外推值落到 0 以下说明锚点已不可用（压缩后常见）：退回本地估算，不能当成 0 token。
+    expect(totalTokens(session, anchor({ promptTokens: 1, local: 1_000_000 }), ROUTE)).toBe(local)
   })
 })
 
