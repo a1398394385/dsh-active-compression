@@ -126,6 +126,7 @@ describe('runtimeOf', () => {
       manifest: null,
       anchor: null,
       milestone: 0,
+      milestoneTier: 'none',
       ultimatumShown: false,
       forced: false,
       failures: 0,
@@ -224,14 +225,18 @@ describe('decideNotices', () => {
     expect(runtime.ultimatumShown).toBe(true)
   })
 
-  it('injects each crossed milestone once and never backfills a skipped line', () => {
+  it('waits past the L2 entry band, injects each reached milestone once, and never backfills a skipped line', () => {
     const { snapshot, runtime } = fixture()
     const span = p.l3 - p.l2
-    const early = decideNotices(atTotal(snapshot, p.l2 + 1), runtime)
+    // 刚越过 L2 不再立刻算作里程碑 1，避免压缩回 L1 后一进 L2 又提醒。
+    expect(decideNotices(atTotal(snapshot, p.l2 + 1), runtime)).toEqual([])
+    expect(runtime.milestone).toBe(0)
+    const firstLine = p.l2 + Math.ceil(span / (p.milestoneSteps + 1))
+    const early = decideNotices(atTotal(snapshot, firstLine), runtime)
     expect(early).toHaveLength(1)
     expect(early[0]).toContain(` milestone=1/${p.milestoneSteps}\nContext total is large (L2).`)
     expect(runtime.milestone).toBe(1)
-    expect(decideNotices(atTotal(snapshot, p.l2 + Math.floor(span / 20)), runtime)).toEqual([])
+    expect(decideNotices(atTotal(snapshot, firstLine - 1), runtime)).toEqual([])
     const skipped = decideNotices(atTotal(snapshot, p.l2 + Math.floor(span * 0.7)), runtime)
     expect(skipped).toHaveLength(1)
     expect(skipped[0]).toContain(` milestone=7/${p.milestoneSteps}\n`)
@@ -240,6 +245,27 @@ describe('decideNotices', () => {
     runtime.ultimatumShown = true
     expect(decideNotices(atTotal(snapshot, p.l2), runtime)).toEqual([])
     expect(runtime).toMatchObject({ milestone: 0, ultimatumShown: false })
+  })
+
+  it('keeps consumed milestones across compression inside L2 and resets only on a tier change', () => {
+    const { snapshot, runtime } = fixture()
+    const span = p.l3 - p.l2
+    const firstLine = p.l2 + Math.ceil(span / (p.milestoneSteps + 1))
+    expect(decideNotices(atTotal(snapshot, firstLine), runtime)).toHaveLength(1)
+    expect(runtime).toMatchObject({ milestone: 1, milestoneTier: 'L2' })
+    // 压缩后总量回落但仍在 L2：提醒额度不恢复，重新爬回同一分界点也不重复提醒。
+    expect(decideNotices(atTotal(snapshot, p.l2 + 1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ milestone: 1, milestoneTier: 'L2' })
+    expect(decideNotices(atTotal(snapshot, firstLine), runtime)).toEqual([])
+    expect(runtime.milestone).toBe(1)
+    // L2→L1：档位变化，清零；在 L1 内增长不触发 L2 提醒。
+    expect(decideNotices(atTotal(snapshot, p.l1 + 1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ milestone: 0, milestoneTier: 'L1' })
+    // 重新进入 L2 的入口区仍不提醒，重新到达分界点后额度可用。
+    expect(decideNotices(atTotal(snapshot, p.l2 + 1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ milestone: 0, milestoneTier: 'L2' })
+    expect(decideNotices(atTotal(snapshot, firstLine), runtime)).toHaveLength(1)
+    expect(runtime.milestone).toBe(1)
   })
 
   it('injects a fresh forced notice on every request while forced', () => {

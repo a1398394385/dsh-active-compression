@@ -56,13 +56,24 @@ describe('milestoneFor', () => {
     expect(milestoneFor(p.l2 + 1, { ...p, l3: p.l2 })).toBe(0)
   })
 
-  it('reports the highest crossed sub-line and saturates at the step count', () => {
-    const step = (p.l3 - p.l2) / 10
-    expect(milestoneFor(p.l2 + 1, p)).toBe(1)
-    expect(milestoneFor(Math.round(p.l2 + step), p)).toBe(1)
-    expect(milestoneFor(Math.round(p.l2 + 5 * step), p)).toBe(5)
+  it('does not fire on the L2 entry band, reports each reached sub-line, and saturates at the step count', () => {
+    const step = (p.l3 - p.l2) / (p.milestoneSteps + 1)
+    expect(milestoneFor(p.l2 + 1, p)).toBe(0)
+    expect(milestoneFor(p.l2 + Math.floor(step) - 1, p)).toBe(0)
+    expect(milestoneFor(Math.ceil(p.l2 + step), p)).toBe(1)
+    expect(milestoneFor(Math.ceil(p.l2 + 5 * step), p)).toBe(5)
     expect(milestoneFor(p.l3, p)).toBe(10)
     expect(milestoneFor(p.l3 + 500_000, p)).toBe(10)
+  })
+
+  it('divides 50%..70% into milestoneSteps+1 equal bands: two milestones at 56.67% and 63.33%', () => {
+    const two = { ...p, l2: 500_000, l3: 700_000, milestoneSteps: 2 }
+    expect(milestoneFor(500_001, two)).toBe(0)
+    expect(milestoneFor(566_666, two)).toBe(0)
+    expect(milestoneFor(566_667, two)).toBe(1)
+    expect(milestoneFor(633_333, two)).toBe(1)
+    expect(milestoneFor(633_334, two)).toBe(2)
+    expect(milestoneFor(699_999, two)).toBe(2)
   })
 })
 

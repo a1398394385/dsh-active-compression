@@ -118,7 +118,9 @@ export function computeTier(totalTokens: number, p: AccParams): AccTier {
 }
 
 /**
- * L2 到 L3 带内的里程碑序号：第 k 条子线位于 `l2 + k·(l3 − l2) / steps`。
+ * L2 到 L3 带内的里程碑序号：把带分成 `steps + 1` 等份，
+ * 第 k 个分界点位于 `l2 + k·(l3 − l2) / (steps + 1)`，只在到达分界点时提醒。
+ * 只统计已经到达的分界点，刚越过 L2 的入口区不提前触发提醒。
  * 不超过 L2、子线数为 0 或 L3 不高于 L2 时返回 0；超过 L3 时饱和为子线数。
  * @param totalTokens - 完整请求总量的判定值。
  * @param p - 档位参数。
@@ -127,7 +129,7 @@ export function computeTier(totalTokens: number, p: AccParams): AccTier {
 export function milestoneFor(totalTokens: number, p: AccParams): number {
   if (totalTokens <= p.l2 || p.milestoneSteps <= 0 || p.l3 <= p.l2) return 0
   if (totalTokens > p.l3) return p.milestoneSteps
-  return Math.min(p.milestoneSteps, Math.ceil(((totalTokens - p.l2) * p.milestoneSteps) / (p.l3 - p.l2)))
+  return Math.min(p.milestoneSteps, Math.floor(((totalTokens - p.l2) * (p.milestoneSteps + 1)) / (p.l3 - p.l2)))
 }
 
 /**

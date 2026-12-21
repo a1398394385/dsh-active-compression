@@ -22,6 +22,7 @@ import {
   milestoneFor,
   zoneLimitTokens,
   type AccRoundPlan,
+  type AccTier,
 } from './plan.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { blockId, planWrites } from './surface-writes.ts'
@@ -87,8 +88,10 @@ export interface AccRuntime {
   manifest: AccManifestState | null
   /** 最近一次用量采样；尚无采样时为 `null`。 */
   anchor: AccAnchor | null
-  /** 已提示过的最高里程碑序号。 */
+  /** 当前档位内已消耗到的最高里程碑序号；压缩不重置，档位变化才清零。 */
   milestone: number
+  /** 上次判定里程碑所在的档位；与当前档位不同时清零里程碑计数。 */
+  milestoneTier: AccTier
   /** 是否已送达 L3 通牒；下一步进入强制。 */
   ultimatumShown: boolean
   /** 下一个请求是否处于强制轮。 */
@@ -147,6 +150,7 @@ export function runtimeOf(session: Session): AccRuntime {
       manifest: null,
       anchor: null,
       milestone: 0,
+      milestoneTier: 'none',
       ultimatumShown: false,
       forced: false,
       failures: 0,
@@ -536,6 +540,11 @@ export function cancelForcedBelowActivation(snapshot: AccSnapshot, runtime: AccR
 export function decideNotices(snapshot: AccSnapshot, runtime: AccRuntime): string[] {
   const { params, total } = snapshot
   cancelForcedBelowActivation(snapshot, runtime)
+  const tier = snapshot.plan.tier
+  if (runtime.milestoneTier !== tier) {
+    runtime.milestoneTier = tier
+    runtime.milestone = 0
+  }
   const fields = statusFields(snapshot)
   let texts: string[] = []
   if (runtime.forced) {

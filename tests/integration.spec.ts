@@ -231,23 +231,22 @@ describe('the model-driven chain', () => {
     expect(bodyTextsOf(agent.session).join('\n')).not.toContain('PROMPT_A')
   })
 
-  it('injects one hint when crossing each L2 milestone line, and nothing after', async () => {
-    // 常驻系统提示计入请求 token。用 12K 测试窗口（L3 上限 9600）让三轮分别
-    // 落在 L2 的两个里程碑区间，而不会提前进入 L3。
+  it('does not remind on L2 entry and injects the interior milestone once', async () => {
+    // 常驻系统提示计入请求 token。用 12K 测试窗口（L2=1000、L3 上限 9600）：
+    // 两个分界点约为 3867 与 6733；首轮刚过 L2 入口不提醒，随后跨过第一条只提醒一次，不进入 L3。
     const h = await mountAcc([textReply('r1'), textReply('r2'), textReply('r3'), textReply('r4')], {
       config: Object.assign({}, ACTIVE, { l2: 1, l3: 12_000, milestoneSteps: 2 }),
       contextWindow: 12_000,
     })
     const agent = await h.agent('milestones')
-    await h.say(agent, bulk('PROMPT_A ', 2_000))
+    await h.say(agent, bulk('PROMPT_A ', 3_000))
     await h.say(agent, bulk('PROMPT_B ', 1_000))
     await h.say(agent, 'small')
     await h.say(agent, 'small again')
 
     const hints = hintsOf(agent.session)
-    expect(hints).toHaveLength(2)
+    expect(hints).toHaveLength(1)
     expect(hints[0]).toContain('milestone=1/2')
-    expect(hints[1]).toContain('milestone=2/2')
     expect(hints.join('\n')).not.toContain(FORCED_COMPRESSION_INSTRUCTION)
   })
 
