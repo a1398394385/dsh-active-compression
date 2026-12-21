@@ -1,9 +1,13 @@
 {
   "name": "dsh-active-compression",
   "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "icon": "./icon.svg",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/a1398394385/dsh-active-compression.git"
