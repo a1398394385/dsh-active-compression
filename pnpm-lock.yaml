@@ -17,6 +17,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ^3.20.0
         version: 3.20.0
+      acc-tokenizer:
+        specifier: ^0.1.0
+        version: 0.1.0
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -1190,6 +1193,10 @@ packages:
 
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
+
+  acc-tokenizer@0.1.0:
+    resolution: {integrity: sha512-84u4Aq9teZbnyltYm1OzIQEMkydvGbXPTESCyDiTkArIx+RS+0eJD9GXJ2dLC5RvgG8tLg0MxWtYiZYPHxjT2g==}
+    engines: {node: '>=22.19.0'}
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
@@ -2718,6 +2725,8 @@ snapshots:
       '@vitest/pretty-format': 4.1.12
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.1
+
+  acc-tokenizer@0.1.0: {}
 
   ajv@8.20.0:
     dependencies:

@@ -19,7 +19,7 @@ import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, resolveConfig } from './config.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
-import { anchorOf } from './measure.ts'
+import { anchorOf, createPricing } from './measure.ts'
 import { accCompressProjection } from './projection.ts'
 import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
@@ -161,7 +161,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const agent = ctx.agents.get(session.header.id)
     if (agent !== undefined) syncAgentTools(agent)
     if (!ownsSession(session)) return
-    if (event.type === 'assistant/message') runtimeOf(session).anchor = anchorOf(event, session)
+    if (event.type === 'assistant/message') {
+      runtimeOf(session).anchor = anchorOf(event, session, createPricing(event.data.message.source.model))
+    }
   })
 
   ctx.on('agent/request-error', (payload, next) => {

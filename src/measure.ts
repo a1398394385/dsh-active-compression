@@ -10,26 +10,100 @@
  * @module
  */
 
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, Message } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
+import { ROLE_OVERHEAD, estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
+import { getTokenCounter, type AccTokenCounter } from 'acc-tokenizer'
 import type { AccPricing } from './blocks.ts'
 
-/** 派生历史共享同一个冻结消息对象，未变消息的价可以按引用复用。 */
-const messagePrice = new WeakMap<Message, number>()
+/** 与 `@deepseek-ai/dsh-token-meter/estimate` 对齐的每块结构开销。 */
+const BLOCK_OVERHEAD = 4
+const FALLBACK_CACHE_KEY = '__fallback__'
 
-/** ACC 使用的固定启发式计价。 */
+/** 派生历史共享同一个冻结消息对象；按模型族分桶缓存，避免切换模型后复用旧词表结果。 */
+const messagePrice = new WeakMap<Message, Map<string, number>>()
+
+function priceCached(message: Message, bucketKey: string, compute: () => number): number {
+  let bucket = messagePrice.get(message)
+  if (bucket === undefined) {
+    bucket = new Map<string, number>()
+    messagePrice.set(message, bucket)
+  }
+  let price = bucket.get(bucketKey)
+  if (price === undefined) {
+    price = compute()
+    bucket.set(bucketKey, price)
+  }
+  return price
+}
+
+function estimateContentWithCounter(blocks: readonly ContentBlock[], counter: AccTokenCounter): number {
+  let tokens = 0
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'text':
+      case 'reasoning':
+        tokens += counter(block.text) + BLOCK_OVERHEAD
+        break
+      case 'tool-call':
+        tokens += counter(block.name) + counter(block.arguments) + BLOCK_OVERHEAD
+        break
+      default:
+        // 图片引用与扩展块保留 dsh-token-meter 的结构 JSON 计价。
+        tokens += estimateContent([block])
+    }
+  }
+  return tokens
+}
+
+function estimateSystemMessageWithCounter(message: Message, counter: AccTokenCounter): number {
+  const parts: string[] = []
+  for (const block of message.content) {
+    const text = block.type === 'text' ? block.text.trim() : JSON.stringify(block)
+    if (text.length === 0) continue
+    parts.push(text)
+  }
+  if (parts.length === 0) return 0
+  return counter(parts.join('\n\n')) + ROLE_OVERHEAD
+}
+
+function estimateMessageWithCounter(message: Message, counter: AccTokenCounter): number {
+  if (message.role === 'system') return estimateSystemMessageWithCounter(message, counter)
+  return estimateContentWithCounter(message.content, counter) + ROLE_OVERHEAD
+}
+
+/** ACC 使用的默认启发式计价。 */
 export const pricing: AccPricing = {
   message(message, content) {
     if (content !== undefined) return estimateContent(content)
-    let price = messagePrice.get(message)
-    if (price === undefined) {
-      price = estimateMessage(message)
-      messagePrice.set(message, price)
-    }
-    return price
+    return priceCached(message, FALLBACK_CACHE_KEY, () => estimateMessage(message))
   },
   text: text => estimateContent([{ type: 'text', text }]),
+}
+
+const pricingByBucket = new Map<string, AccPricing>()
+
+/**
+ * 构造指定模型对应的计价器；未知模型或缺失原生绑定时退回默认 `pricing`。
+ * @param modelId - 模型标识（允许携带 `provider/` 前缀）。
+ * @returns 对应模型的计价器。
+ */
+export function createPricing(modelId?: string): AccPricing {
+  if (!modelId) return pricing
+  const counter = getTokenCounter(modelId)
+  if (!counter.exact || counter.family === null) return pricing
+  const bucketKey = counter.family
+  const existing = pricingByBucket.get(bucketKey)
+  if (existing !== undefined) return existing
+  const created: AccPricing = {
+    message(message, content) {
+      if (content !== undefined) return estimateContentWithCounter(content, counter)
+      return priceCached(message, bucketKey, () => estimateMessageWithCounter(message, counter))
+    },
+    text: text => counter(text) + BLOCK_OVERHEAD,
+  }
+  pricingByBucket.set(bucketKey, created)
+  return created
 }
 
 /** 一次 provider 实报与同一时刻本地计价的配对。 */
@@ -49,13 +123,19 @@ export interface AccAnchor {
 export type ModelRoute = { readonly provider: string; readonly model: string } | undefined
 
 /**
- * 当前派生消息加工具 schema 的启发式价。
+ * 当前派生消息加工具 schema 的本地价。
  * @param session - 目标会话。
+ * @param activePricing - 当前模型计价器；省略时使用默认启发式计价。
  * @returns 本地价。
  */
-export function localTokens(session: Session): number {
-  let total = estimateToolsTokens(session.requestHeader())
-  for (const message of session.deriveMessages()) total += pricing.message(message)
+export function localTokens(session: Session, activePricing: AccPricing = pricing): number {
+  const header = session.requestHeader()
+  let total = activePricing === pricing
+    ? estimateToolsTokens(header)
+    : header?.tools !== undefined && header.tools.length > 0
+      ? activePricing.text(JSON.stringify(header.tools))
+      : 0
+  for (const message of session.deriveMessages()) total += activePricing.message(message)
   return total
 }
 
@@ -63,15 +143,20 @@ export function localTokens(session: Session): number {
  * 为一条刚落库的 assistant 消息采样锚点。
  * @param event - 已进入日志的 `assistant/message` 事件。
  * @param session - 该事件所属的会话。
+ * @param activePricing - 当前模型计价器；省略时使用默认启发式计价。
  * @returns 锚点；adapter 没有报告用量时为 `null`。
  */
-export function anchorOf(event: SessionEvent<'assistant/message'>, session: Session): AccAnchor | null {
+export function anchorOf(
+  event: SessionEvent<'assistant/message'>,
+  session: Session,
+  activePricing: AccPricing = pricing,
+): AccAnchor | null {
   const usage = event.data.usage
   if (usage === undefined) return null
   const message = event.data.message
   return {
     promptTokens: usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0),
-    local: localTokens(session) - (message.content.length === 0 ? 0 : estimateMessage(message)),
+    local: localTokens(session, activePricing) - (message.content.length === 0 ? 0 : activePricing.message(message)),
     provider: message.source.provider,
     model: message.source.model,
     seq: event.seq,
@@ -84,14 +169,16 @@ export function anchorOf(event: SessionEvent<'assistant/message'>, session: Sess
  * @param session - 被测量的会话。
  * @param anchor - 最近一次有效锚点。
  * @param selection - 本次判定对应的模型路由；未知时传 `undefined`，锚点随之失效。
+ * @param activePricing - 当前模型计价器；省略时使用默认启发式计价。
  * @returns 判定用的 token 总量。
  */
 export function totalTokens(
   session: Session,
   anchor: AccAnchor | null,
   selection: ModelRoute,
+  activePricing: AccPricing = pricing,
 ): number {
-  const local = localTokens(session)
+  const local = localTokens(session, activePricing)
   if (anchor === null || selection === undefined || anchor.seq >= session.seq
     || anchor.provider !== selection.provider || anchor.model !== selection.model) return local
   const extrapolated = anchor.promptTokens + (local - anchor.local)

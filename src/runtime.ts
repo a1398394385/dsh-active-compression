@@ -10,11 +10,11 @@
 import type { Session } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from './projection.ts'
-import { buildView, renderManifest, type AccBlock, type AccManifest, type AccView } from './blocks.ts'
+import { buildView, renderManifest, type AccBlock, type AccManifest, type AccPricing, type AccView } from './blocks.ts'
 import { paramsFor, type AccRuntimeParams, type ResolvedConfig } from './config.ts'
 import { AccCompactionError } from './error.ts'
 import { renderEphemeral, renderMilestone, renderStatus, renderStatusHeader, type AccStatusFields } from './hint.ts'
-import { contextWindowOf, pricing, totalTokens, type AccAnchor, type ModelRoute } from './measure.ts'
+import { contextWindowOf, createPricing, totalTokens, type AccAnchor, type ModelRoute } from './measure.ts'
 import {
   computeRoundPlan,
   computeSummaryBudget,
@@ -79,6 +79,8 @@ export interface AccSnapshot {
   manifest: AccManifest
   /** 把全部候选压掉并写入一份摘要后的总量估计。 */
   projected: number
+  /** 本次快照绑定的模型计价器。 */
+  pricing: AccPricing
 }
 
 const runtimes = new WeakMap<Session, AccRuntime>()
@@ -137,8 +139,9 @@ export function takeSnapshot(
   }
   const window = contextWindowOf(session, selection)
   const params = paramsFor(config, window)
-  const view = buildView(fold, session.deriveMessages(), pricing, params)
-  const total = totalTokens(session, anchor, selection)
+  const activePricing = createPricing(selection?.model)
+  const view = buildView(fold, session.deriveMessages(), activePricing, params)
+  const total = totalTokens(session, anchor, selection, activePricing)
   const candidateTokens = view.candidates.reduce((sum, block) => sum + block.tokens, 0)
   const plan = computeRoundPlan(total, params, { tokens: view.zoneTokens, limitTokens: zoneLimitTokens(window, params) })
   const projected = Math.max(0, total - candidateTokens + computeSummaryBudget(candidateTokens, 0, params))
@@ -154,9 +157,9 @@ export function takeSnapshot(
     exemptBlocks: view.candidates.length,
     manifestText: '',
   }
-  const headerTokens = pricing.text(renderStatusHeader(fields, params, forced))
-  const manifest = renderManifest(view.candidates, pricing, Math.max(0, params.manifestRenderBudget - headerTokens))
-  return { view, params, total, plan, manifest, projected }
+  const headerTokens = activePricing.text(renderStatusHeader(fields, params, forced))
+  const manifest = renderManifest(view.candidates, activePricing, Math.max(0, params.manifestRenderBudget - headerTokens))
+  return { view, params, total, plan, manifest, projected, pricing: activePricing }
 }
 
 /**
@@ -199,7 +202,7 @@ export function statusFields(snapshot: AccSnapshot): AccStatusFields {
 export function statusText(snapshot: AccSnapshot, runtime: AccRuntime, forced: boolean): string {
   runtime.manifest = freshManifest(snapshot)
   const text = renderStatus(statusFields(snapshot), snapshot.params, forced)
-  runtime.lastStatusTokens = pricing.text(text)
+  runtime.lastStatusTokens = snapshot.pricing.text(text)
   return text
 }
 
@@ -278,7 +281,7 @@ export function compressContext(
   // 强压缩允许纯重置：冻结区与旧摘要并入新摘要，清单内没有要压的块也能提交。
   const merged = method === 'strong' ? view.zoneTokens : 0
   const budget = computeSummaryBudget(compressedTokens, merged, params)
-  const summaryTokens = pricing.text(body)
+  const summaryTokens = snapshot.pricing.text(body)
   if (summaryTokens > budget) {
     throw new AccCompactionError(
       compressed.length === 0 && method !== 'strong'
@@ -300,7 +303,7 @@ export function compressContext(
     body,
     { turn: fold.turn, step: fold.step },
     snapshot.total,
-    pricing,
+    snapshot.pricing,
     snapshot.params.thinkingMode,
   )
   const record: AccCompressData = {

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createDeveloperMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
-import { anchorOf, contextWindowOf, currentRoute, localTokens, pricing, totalTokens, type AccAnchor } from '../src/measure.ts'
+import { countTokens } from 'acc-tokenizer'
+import { anchorOf, contextWindowOf, createPricing, currentRoute, localTokens, pricing, totalTokens, type AccAnchor } from '../src/measure.ts'
 import { ROUTE, createSession, userMessage, writeRoute, writeSystem, writeTurn } from './support.ts'
 
 function anchor(rest: Partial<AccAnchor> = {}): AccAnchor {
@@ -146,5 +147,25 @@ describe('currentRoute', () => {
       message: createDeveloperMessage({ content: [], source: { kind: 'acc-void' } }),
     }, { surfaceOp: { op: 'replace', startSeq: reply.seq, endSeq: reply.seq }, sourceEventSeqs: [reply.seq] })
     expect(currentRoute(session)).toBeUndefined()
+  })
+})
+
+describe('createPricing with acc-tokenizer', () => {
+  it('uses model-specific tokenizers and isolates caches across families', () => {
+    const sample = '主动上下文压缩需要在切换模型时按模型族分桶缓存，避免复用旧词表估算结果。'
+    const session = createSession('multi-model')
+    writeTurn(session, 1, { prompt: sample, text: sample })
+
+    const fallbackLocal = localTokens(session, pricing)
+    const gptPricing = createPricing('openai/gpt-4o')
+    const deepseekPricing = createPricing('deepseek-v4')
+    const minimaxPricing = createPricing('minimax/MiniMax-M2.5')
+
+    expect(gptPricing.text(sample)).toBe(countTokens('openai/gpt-4o', sample) + 4)
+    expect(deepseekPricing.text(sample)).toBe(countTokens('deepseek-v4', sample) + 4)
+    expect(minimaxPricing.text(sample)).toBe(countTokens('minimax/MiniMax-M2.5', sample) + 4)
+    expect(localTokens(session, gptPricing)).not.toBe(fallbackLocal)
+    expect(localTokens(session, pricing)).toBe(fallbackLocal)
+    expect(createPricing('local/custom-llama')).toBe(pricing)
   })
 })

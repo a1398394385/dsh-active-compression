@@ -1,7 +1,7 @@
 {
   "name": "dsh-active-compression",
   "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "icon": "./icon.svg",
   "license": "MIT",
   "publishConfig": {
@@ -84,6 +84,7 @@
     "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-util-values": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/schemastery": "^3.20.0",
+    "acc-tokenizer": "^0.1.0",
     "zod": "4.6.6"
   },
   "peerDependencies": {
