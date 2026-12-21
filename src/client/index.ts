@@ -136,6 +136,23 @@ export async function apply(
       () => child.remote.activeCompression.setPresetsAccEnabled(enableAcc, entryId, lifetime.signal),
     )
 
+    let committedPricingRegion: string | undefined
+    const unsubPricingSync = configStore.subscribe(() => {
+      const view = configStore.getSnapshot()
+      if (view.status !== 'ready' || view.shell.dirty || view.shell.saving) return
+      const nextRegion = view.fields.pricingRegion.text
+      if (committedPricingRegion === undefined) {
+        committedPricingRegion = nextRegion
+        return
+      }
+      if (nextRegion !== committedPricingRegion) {
+        committedPricingRegion = nextRegion
+        void panelFeed.refresh(true)
+        if (store.getSnapshot().snapshot !== null) void load()
+      }
+    })
+    child.effect(() => unsubPricingSync, 'active-compression: pricing region sync')
+
     child.on('connection/reset', () => {
       void load()
       void panelFeed.refresh(true)

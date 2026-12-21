@@ -26,6 +26,7 @@ import {
 } from './acc-panel-store.ts'
 import type { AccConfigView } from './config-form.ts'
 import { NS } from './locales.ts'
+import { formatSignedCost, isNegativeDisplayCost } from './token-format.ts'
 import css from './AccSessionSection.module.css'
 
 /** 默认最多展示的压缩明细条数；超出时折叠并提供展开按钮。 */
@@ -100,13 +101,25 @@ function RefreshGlyph({ spinning }: { spinning: boolean }) {
   )
 }
 
-function HistoryEntry({ row, t }: { row: AccCompressionStatRow; t: AccSessionSectionProps['t'] }) {
+function HistoryEntry({
+  row,
+  currency,
+  usdExchangeRate,
+  t,
+}: {
+  row: AccCompressionStatRow
+  currency: 'CNY' | 'USD'
+  usdExchangeRate: number
+  t: AccSessionSectionProps['t']
+}) {
   const strong = row.method === 'strong'
   const measured = hasMeasuredDrop(row)
   const after = measuredAfterTokens(row)
   const pct = reductionPercent(row)
   const saved = Math.max(0, row.savedTokens)
   const tombCount = Math.max(0, Math.round(row.archivedToolCount ?? 0))
+  const hasNetCost = typeof row.netSavedCost === 'number' && Number.isFinite(row.netSavedCost)
+  const isNegCost = isNegativeDisplayCost(row.netSavedCost, currency, usdExchangeRate)
 
   return (
     <div className={css.entry} data-acc-panel-entry={row.id} data-method={row.method}>
@@ -153,6 +166,11 @@ function HistoryEntry({ row, t }: { row: AccCompressionStatRow; t: AccSessionSec
         <span>{`${t('panelMetaKept')} ${row.keptCount} ${t('panelUnitBlock')}`}</span>
         <span>{`${t('panelMetaSummary')} ${formatPanelTokens(row.summaryTokens)} ${t('panelUnitToken')}`}</span>
         {row.pageFaults > 0 && <span>{t('panelMetaFaults', { n: row.pageFaults })}</span>}
+        {hasNetCost && (
+          <span className={isNegCost ? css.metaNegative : css.metaPositive}>
+            {t('panelMetaNetCost', { cost: formatSignedCost(row.netSavedCost, currency, usdExchangeRate) })}
+          </span>
+        )}
         {row.prefixRetention !== null && (
           <span className={`${css.metaCache} ${row.prefixRetention >= 0.9 ? css.metaCacheGood : ''}`}>
             {t('panelMetaCache', { percent: `${(row.prefixRetention * 100).toFixed(1)}%` })}
@@ -222,11 +240,8 @@ export function AccSessionSection({
 
   const summary = summarizePanelRows(sessionRows)
   const pressure = readContextPressure(readPressureSafe(useProjection))
-  const heroLabelKey = summary.measuredCount === 0
-    ? 'panelHeroSaved'
-    : summary.measuredCount === summary.count
-      ? 'panelHeroMeasured'
-      : 'panelHeroMixed'
+  const negTokens = summary.netSavedTokens < 0
+  const negCost = isNegativeDisplayCost(summary.netSavedCost, state.currency, state.usdExchangeRate)
 
   const visibleRows = expanded ? sessionRows : sessionRows.slice(0, COLLAPSED_ROWS)
   const hiddenCount = sessionRows.length - visibleRows.length
@@ -248,14 +263,45 @@ export function AccSessionSection({
       )}
 
       <div className={css.hero}>
-        <div className={css.heroMain}>
-          <span className={css.heroLabel}>{t(heroLabelKey)}</span>
-          <div className={css.heroValue}>
-            {`−${formatPanelTokens(summary.releasedTokens)}`}
-            <small className={css.unit}>{t('panelUnitToken')}</small>
+        <div className={css.heroMetrics}>
+          <div className={css.heroMetric} title={t('panelHeroTokenHint')}>
+            <span className={css.heroLabel}>{t('panelHeroTokenSave')}</span>
+            <div className={`${css.heroValue} ${negTokens ? css.heroValueWarn : ''}`}>
+              {formatPanelTokens(summary.netSavedTokens)}
+              <small className={css.unit}>{t('panelUnitToken')}</small>
+            </div>
+          </div>
+          <div
+            className={css.heroMetric}
+            title={summary.netSavedCost === null ? t('panelHeroCostUnavailable') : t('panelHeroCostHint')}
+          >
+            <span className={css.heroLabel}>{t('panelHeroCostSave')}</span>
+            <div
+              className={`${css.heroValue} ${
+                summary.netSavedCost === null
+                  ? css.heroValueMuted
+                  : negCost
+                    ? css.heroValueWarn
+                    : ''
+              }`}
+            >
+              {formatSignedCost(summary.netSavedCost, state.currency, state.usdExchangeRate)}
+            </div>
           </div>
         </div>
         <div className={css.heroRight}>
+          {summary.forced > 0 && (
+            <button
+              type="button"
+              className={css.forceBadge}
+              aria-label={t('panelForceTip', { count: summary.forced })}
+            >
+              !
+              <span className={css.forceTip} role="tooltip">
+                {t('panelForceTip', { count: summary.forced })}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={css.refreshBtn}
@@ -266,24 +312,6 @@ export function AccSessionSection({
           >
             <RefreshGlyph spinning={state.refreshing} />
           </button>
-          <div className={css.heroCount}>
-            <div className={css.countLine}>
-              <span className={css.countNum}>{String(summary.count)}</span>
-              {summary.forced > 0 && (
-                <button
-                  type="button"
-                  className={css.forceBadge}
-                  aria-label={t('panelForceTip', { count: summary.forced })}
-                >
-                  !
-                  <span className={css.forceTip} role="tooltip">
-                    {t('panelForceTip', { count: summary.forced })}
-                  </span>
-                </button>
-              )}
-            </div>
-            <span className={css.countLabel}>{t('panelHeroCount')}</span>
-          </div>
         </div>
       </div>
 
@@ -327,7 +355,15 @@ export function AccSessionSection({
       )}
 
       <div className={css.list}>
-        {visibleRows.map(row => <HistoryEntry key={row.id} row={row} t={t} />)}
+        {visibleRows.map(row => (
+          <HistoryEntry
+            key={row.id}
+            row={row}
+            currency={state.currency}
+            usdExchangeRate={state.usdExchangeRate}
+            t={t}
+          />
+        ))}
       </div>
 
       {sessionRows.length > COLLAPSED_ROWS && (

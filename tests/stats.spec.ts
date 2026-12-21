@@ -3,6 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionSeq, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
+import { createPricingLookup, parseCloudPricing } from '../src/pricing.ts'
 import { collectAccStats, extractSessionAccRows, summarizeAccRows } from '../src/stats.ts'
 
 function headerOf(id: string, agentPreset?: string): SessionHeader {
@@ -179,6 +180,10 @@ describe('acc stats collection', () => {
         extraCacheRead: 0,
         extraCacheWrite: 0,
         summaryTokens: 400,
+        netSavedTokens: 0,
+        savedCost: null,
+        capexCost: null,
+        netSavedCost: null,
         supersedesCount: 0,
       },
       {
@@ -210,6 +215,10 @@ describe('acc stats collection', () => {
         extraCacheRead: 0,
         extraCacheWrite: 0,
         summaryTokens: 600,
+        netSavedTokens: 0,
+        savedCost: null,
+        capexCost: null,
+        netSavedCost: null,
         supersedesCount: 1,
       },
     ])
@@ -220,6 +229,9 @@ describe('acc stats collection', () => {
       forcedCompressions: 1,
       totalSavedTokens: 6_500,
       totalAvoidedTokens: 0,
+      totalNetSavedTokens: 0,
+      totalNetSavedCost: null,
+      pricedCompressions: 0,
       totalCompressedBlocks: 4,
       averageSummaryTokens: 500,
       totalExtraInput: 0,
@@ -235,6 +247,9 @@ describe('acc stats collection', () => {
       forcedCompressions: 0,
       totalSavedTokens: 0,
       totalAvoidedTokens: 0,
+      totalNetSavedTokens: 0,
+      totalNetSavedCost: null,
+      pricedCompressions: 0,
       totalCompressedBlocks: 0,
       averageSummaryTokens: 0,
       totalExtraInput: 0,
@@ -259,13 +274,28 @@ describe('acc stats collection', () => {
       assistantEvent(8, { input: 600, output: 10, cacheRead: 2_400 }),
     ]
 
-    const [row] = extractSessionAccRows(header, events)
+    const table = parseCloudPricing({
+      version: 1,
+      updatedAt: 0,
+      currency: 'RMB',
+      models: [
+        {
+          modelId: 'acc-mock',
+          inputCostPerMillion: 2,
+          outputCostPerMillion: 8,
+          cacheReadCostPerMillion: 0.2,
+          cacheCreationCostPerMillion: 0,
+        },
+      ],
+    })!
+    const [row] = extractSessionAccRows(header, events, createPricingLookup(table))
     expect(row).toMatchObject({
       model: 'acc-mock',
       savedTokens: 6_500,
       avoidedTokens: 19_500,
       requestsAfter: 3,
       promptDropTokens: 500,
+      netSavedTokens: 480,
       prefixRetention: 1,
       pageFaults: 0,
       statusTokens: 120,
@@ -275,6 +305,11 @@ describe('acc stats collection', () => {
       extraCacheRead: 2_600,
       extraCacheWrite: 0,
     })
+    // savedCost = 500 * 3 * 0.2 / 1e6 = 0.0003
+    // capex = 400 * (2 - 0.2)/1e6 + 10 * 8/1e6 + (200*2 + 10*8 + 800*0.2)/1e6 = 0.00072 + 0.00008 + 0.00064 = 0.00144
+    expect(row?.savedCost).toBeCloseTo(0.0003, 8)
+    expect(row?.capexCost).toBeCloseTo(0.00144, 8)
+    expect(row?.netSavedCost).toBeCloseTo(-0.00114, 8)
   })
 
   it('attributes PTC-dispatched compression calls to the request that launched them', () => {
@@ -295,6 +330,10 @@ describe('acc stats collection', () => {
       avoidedTokens: 1_000,
       requestsAfter: 1,
       promptDropTokens: 500,
+      netSavedTokens: 380,
+      savedCost: null,
+      capexCost: null,
+      netSavedCost: null,
       statusTokens: 90,
       hints: 1,
       extraInput: 1_600,

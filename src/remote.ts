@@ -5,13 +5,24 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { resolveConfig, type ResolvedConfig } from './config.ts'
 import {
   readPresetCompactionStatuses,
   setAllPresetsAccEnabled,
   setPresetAccEnabled as setOnePresetAccEnabled,
 } from './preset-toggle.ts'
+import { DEFAULT_USD_EXCHANGE_RATE, currencyOfPricingRegion } from './pricing.ts'
+import { AccPricingStore } from './pricing-store.ts'
 import { collectAccStats } from './stats.ts'
 import type { AccOverviewSnapshot } from './types.ts'
+
+/** 构造 Remote 服务时的可选运行时依赖注入。 */
+export interface AccRemoteConfig {
+  /** 读取最新已解析配置的回调；省略时回退默认配置。 */
+  readonly readConfig?: () => ResolvedConfig
+  /** 共享定价镜像存储；省略时仅做纯本地缓存只读兜底。 */
+  readonly pricingStore?: AccPricingStore
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -24,8 +35,24 @@ declare module '@deepseek-ai/cordis' {
 export class AccCompactionRemote extends TypertRemoteService {
   static inject = ['sessions', 'typert']
 
-  constructor(ctx: Context) {
+  private readonly readConfig: () => ResolvedConfig
+  private readonly pricingStore: AccPricingStore
+
+  constructor(ctx: Context, options: AccRemoteConfig = {}) {
     super(ctx, 'activeCompression', { namespace: 'activeCompression' })
+    const defaultConfig = resolveConfig({})
+    this.readConfig = options.readConfig ?? (() => defaultConfig)
+    if (options.pricingStore !== undefined) {
+      this.pricingStore = options.pricingStore
+    } else {
+      const store = new AccPricingStore({
+        getSource: this.readConfig,
+        disableNetworkSync: true,
+        logger: ctx.logger,
+      })
+      this.pricingStore = store
+      ctx.effect(() => () => { store.dispose() }, 'active-compression: remote pricing store')
+    }
   }
 
   /**
@@ -36,14 +63,20 @@ export class AccCompactionRemote extends TypertRemoteService {
   @Remote
   async overview(signal: AbortSignal): Promise<AccOverviewSnapshot> {
     signal.throwIfAborted()
+    const currentConfig = this.readConfig()
     const { writable, presets } = readPresetCompactionStatuses(this.ctx)
-    const { summary, rows } = await collectAccStats(this.ctx, signal)
+    const pricingState = await this.pricingStore.readPricing(signal)
+    const { summary, rows } = await collectAccStats(this.ctx, signal, pricingState.lookup)
     return {
       writable,
       presets,
       allPresetsAccReady: presets.length > 0 && presets.every(preset => preset.accReady),
       summary,
       rows,
+      currency: currencyOfPricingRegion(currentConfig.pricingRegion),
+      usdExchangeRate: pricingState.usdExchangeRate ?? DEFAULT_USD_EXCHANGE_RATE,
+      pricingAvailable: pricingState.available,
+      ...(pricingState.version === undefined ? {} : { pricingVersion: pricingState.version }),
     }
   }
 

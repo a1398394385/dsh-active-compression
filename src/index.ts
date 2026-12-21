@@ -20,6 +20,7 @@ import { Config, liveConfigReader } from './config.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf, createPricing } from './measure.ts'
+import { AccPricingStore } from './pricing-store.ts'
 import { accCompressProjection } from './projection.ts'
 import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
@@ -103,9 +104,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     order: 8900,
     text: ({ agent }) => agent !== undefined && isAccEligible(ctx, agent) ? ACC_CONTEXT_BUDGET_PROMPT : '',
   })
+  const pricingStore = new AccPricingStore({
+    getSource: readResolved,
+    logger: ctx.logger,
+  })
+  ctx.effect(() => () => { pricingStore.dispose() }, 'active-compression: pricing store')
   ctx.sessions.registerMessageProjection(accCompressProjection)
   const fold = await ctx.sessionProjections.register(accFoldProjectionDefinition)
-  ctx.inject(['typert'], (child) => { child.plugin(AccCompactionRemote) })
+  ctx.inject(['typert'], (child) => {
+    pricingStore.warmUp()
+    child.plugin(AccCompactionRemote, { readConfig: readResolved, pricingStore })
+  })
 
   /** 会话的 ACC 是否已停用：压缩写入组写坏了。 */
   function isDisabled(session: Session): boolean {

@@ -17,6 +17,7 @@ import {
   type AccRange,
 } from './projection.ts'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import { costOfTokens, type ModelPricingRates, type PricingLookup } from './pricing.ts'
 import { summarizeAccRows } from './summary.ts'
 import type { AccCompressionStatRow, AccStatsSummary } from './types.ts'
 
@@ -70,6 +71,7 @@ interface UsageCall {
 /** 一条 assistant 消息实报的用量，以及它发出的工具调用。 */
 interface UsageSample {
   seq: number
+  time: number
   provider: string
   model: string
   input: number
@@ -129,6 +131,7 @@ function usageSampleOf(event: SessionEvent<'assistant/message'>): UsageSample | 
   const promptTokens = input + cacheRead + cacheWrite
   return {
     seq: event.seq,
+    time: event.time,
     provider: message.source.provider,
     model: message.source.model,
     input,
@@ -226,15 +229,81 @@ function countPageFaults(
   return faults.size
 }
 
+function isStandaloneStatusSample(
+  statusAnchor: UsageSample | undefined,
+  compressAnchor: UsageSample | undefined,
+): statusAnchor is UsageSample {
+  if (statusAnchor === undefined || statusAnchor.seq === compressAnchor?.seq) return false
+  const toolCalls = statusAnchor.calls.filter(call => call.name !== 'run_code')
+  return toolCalls.length === 1 && toolCalls[0]?.name === STATUS_TOOL
+}
+
+interface CostSavingsBreakdown {
+  savedCost: number | null
+  capexCost: number | null
+  netSavedCost: number | null
+}
+
+function evaluateCostSavings(
+  pricing: PricingLookup | undefined,
+  promptDropTokens: number | null,
+  compressAnchor: UsageSample | undefined,
+  firstValidAfter: UsageSample | undefined,
+  standaloneStatus: UsageSample | undefined,
+  laterSameModel: readonly UsageSample[],
+): CostSavingsBreakdown {
+  if (
+    pricing === undefined
+    || promptDropTokens === null
+    || compressAnchor === undefined
+    || !compressAnchor.valid
+    || firstValidAfter === undefined
+  ) {
+    return { savedCost: null, capexCost: null, netSavedCost: null }
+  }
+  const rComp = pricing.rateFor(compressAnchor.model, compressAnchor.time, compressAnchor.promptTokens)
+  const rAfter = pricing.rateFor(firstValidAfter.model, firstValidAfter.time, firstValidAfter.promptTokens)
+  const rStat = standaloneStatus === undefined
+    ? undefined
+    : pricing.rateFor(standaloneStatus.model, standaloneStatus.time, standaloneStatus.promptTokens)
+  if (rComp === undefined || rAfter === undefined || (standaloneStatus !== undefined && rStat === undefined)) {
+    return { savedCost: null, capexCost: null, netSavedCost: null }
+  }
+
+  let savedCost = 0
+  for (const sample of laterSameModel) {
+    const rate: ModelPricingRates | undefined = pricing.rateFor(sample.model, sample.time, sample.promptTokens)
+    if (rate === undefined) return { savedCost: null, capexCost: null, netSavedCost: null }
+    savedCost += (promptDropTokens * rate.cacheReadPerMillion) / 1_000_000
+  }
+
+  const rebuildTax = (
+    firstValidAfter.input * Math.max(0, rAfter.inputPerMillion - rAfter.cacheReadPerMillion)
+    + firstValidAfter.cacheWrite * Math.max(0, rAfter.cacheWritePerMillion - rAfter.cacheReadPerMillion)
+  ) / 1_000_000
+  const compressOutputCost = (compressAnchor.output * rComp.outputPerMillion) / 1_000_000
+  const standaloneStatusCost = standaloneStatus === undefined || rStat === undefined
+    ? 0
+    : costOfTokens(standaloneStatus, rStat)
+  const capexCost = rebuildTax + compressOutputCost + standaloneStatusCost
+  return {
+    savedCost,
+    capexCost,
+    netSavedCost: savedCost - capexCost,
+  }
+}
+
 /**
  * 从单个会话的有序事件列表抽取全部 `acc/compress` 统计行。
  * @param header - 会话头信息。
  * @param events - 按 `seq` 递增的会话事件。
+ * @param pricing - 可选模型定价查询器；提供时同时计算 RMB 节省与投入成本。
  * @returns 该会话内所有 ACC 压缩记录。
  */
 export function extractSessionAccRows(
   header: SessionHeader,
   events: readonly SessionEvent[],
+  pricing?: PricingLookup,
 ): AccCompressionStatRow[] {
   const usage: UsageSample[] = []
   const records: CompressRecord[] = []
@@ -351,6 +420,26 @@ export function extractSessionAccRows(
       promptDropTokens = Math.max(0, compressAnchor.promptTokens - firstValidAfter.promptTokens)
     }
 
+    const standaloneStatus = isStandaloneStatusSample(statusAnchor, compressAnchor) ? statusAnchor : undefined
+    const laterSameModel = compressAnchor !== undefined && compressAnchor.valid
+      ? usage.filter(sample => sample.seq > record.seq && sample.valid && sameRoute(sample, compressAnchor))
+      : []
+    const dropForTokens = promptDropTokens ?? compressedTokens
+    const avoidingCount = promptDropTokens === null ? requestsAfter : laterSameModel.length
+    const standaloneStatusTokens = standaloneStatus === undefined
+      ? 0
+      : standaloneStatus.input + standaloneStatus.output + standaloneStatus.cacheRead + standaloneStatus.cacheWrite
+    const extraTokensSpent = (compressAnchor?.output ?? 0) + standaloneStatusTokens
+    const netSavedTokens = dropForTokens * avoidingCount - extraTokensSpent
+    const costBreakdown = evaluateCostSavings(
+      pricing,
+      promptDropTokens,
+      compressAnchor,
+      firstValidAfter,
+      standaloneStatus,
+      laterSameModel,
+    )
+
     const rates: number[] = []
     for (const sample of usage) {
       if (sample.seq <= record.seq) continue
@@ -388,6 +477,10 @@ export function extractSessionAccRows(
       extraCacheRead,
       extraCacheWrite,
       summaryTokens: record.data.summaryTokens,
+      netSavedTokens,
+      savedCost: costBreakdown.savedCost,
+      capexCost: costBreakdown.capexCost,
+      netSavedCost: costBreakdown.netSavedCost,
       supersedesCount: record.data.supersedes.length,
     }
   })
@@ -397,11 +490,13 @@ export function extractSessionAccRows(
  * 汇总全部活跃会话与持久化会话中的 `acc/compress` 统计数据。
  * @param ctx - Host 插件上下文。
  * @param signal - 可选取消信号。
+ * @param pricing - 可选模型定价查询器。
  * @returns 按时间倒序排列的明细记录及汇总指标。
  */
 export async function collectAccStats(
   ctx: Context,
   signal?: AbortSignal,
+  pricing?: PricingLookup,
 ): Promise<{ summary: AccStatsSummary; rows: AccCompressionStatRow[] }> {
   const liveById = new Map<SessionId, Session>()
   for (const session of ctx.sessions.list()) liveById.set(session.id, session)
@@ -420,13 +515,13 @@ export async function collectAccStats(
       const live = liveById.get(sessionId)
       if (live !== undefined) {
         // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-        rows.push(...extractSessionAccRows(live.header, live.snapshotEvents()))
+        rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing))
         continue
       }
       try {
         await using handle = await persistence.open(sessionId, 'read', options)
         const slice = await handle.read(0, undefined, options)
-        rows.push(...extractSessionAccRows(handle.header, slice.events))
+        rows.push(...extractSessionAccRows(handle.header, slice.events, pricing))
       } catch (error: unknown) {
         if (signal?.aborted) throw error
         const message = error instanceof Error ? error.message : String(error)
@@ -438,7 +533,7 @@ export async function collectAccStats(
   for (const [id, live] of liveById) {
     if (seenIds.has(id)) continue
     // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-    rows.push(...extractSessionAccRows(live.header, live.snapshotEvents()))
+    rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing))
   }
 
   rows.sort((a, b) => (b.timestamp - a.timestamp) || (b.seq - a.seq))

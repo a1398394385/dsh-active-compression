@@ -1,7 +1,20 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resolveConfig } from '../src/config.ts'
+import { AccPricingStore, PRICING_CACHE_FILENAME } from '../src/pricing-store.ts'
 import { AccCompactionRemote } from '../src/remote.ts'
+import { TYPERT as HOST_TYPERT } from '../generated/typert.host.js'
+import TYPERT_REMOTE from '../generated/typert.remote-client.js'
+
+const remoteTempDirs: string[] = []
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of remoteTempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 describe('AccCompactionRemote', () => {
   it('serves overview and toggles presets via Remote methods', async () => {
@@ -34,6 +47,98 @@ describe('AccCompactionRemote', () => {
     expect(initial.writable).toBe(true)
     expect(initial.allPresetsAccReady).toBe(false)
     expect(initial.summary.totalCompressions).toBe(0)
+    expect(initial.currency).toBe('CNY')
+    expect(initial.usdExchangeRate).toBe(7)
+
+    // With explicit pricingStore and overseas pricingRegion, snapshot reports USD & feed version.
+    const home = mkdtempSync(join(tmpdir(), 'acc-remote-pricing-'))
+    remoteTempDirs.push(home)
+    mkdirSync(join(home, 'cache', 'active-compression'), { recursive: true })
+    writeFileSync(join(home, 'cache', 'active-compression', PRICING_CACHE_FILENAME), JSON.stringify({
+      version: 99,
+      updatedAt: 0,
+      currency: 'RMB',
+      usdExchangeRate: 7.1,
+      models: [{ modelId: 'deepseek-flash', inputCostPerMillion: 1, outputCostPerMillion: 4 }],
+    }))
+    const overseasCfg = resolveConfig({ pricingRegion: 'overseas' })
+    const overseasStore = new AccPricingStore({
+      dshHome: home,
+      getSource: () => overseasCfg,
+      disableNetworkSync: true,
+    })
+    const usCtx = new Context()
+    usCtx.provide('sessions', { list: () => [] } as never)
+    usCtx.provide('typert', { registerService: () => () => {} } as never)
+    await usCtx.plugin(AccCompactionRemote, { readConfig: () => overseasCfg, pricingStore: overseasStore })
+    const usOverview = await usCtx.activeCompression.overview(new AbortController().signal)
+    expect(usOverview.currency).toBe('USD')
+    expect(usOverview.usdExchangeRate).toBe(7.1)
+    expect(usOverview.pricingAvailable).toBe(true)
+    expect(usOverview.pricingVersion).toBe(99)
+
+    // Verify both generated Typert Zod codecs accept and preserve every snapshot field without stripping.
+    const sampleWithRow = {
+      ...usOverview,
+      rows: [
+        {
+          id: 's1:5',
+          sessionId: 's1',
+          model: 'deepseek-flash',
+          timestamp: 1_000,
+          seq: 5,
+          method: 'normal' as const,
+          forced: false,
+          degradedAppend: false,
+          depth: 1,
+          compressedCount: 2,
+          keptCount: 0,
+          tokensBefore: 10_000,
+          tokensAfter: 3_000,
+          savedTokens: 7_000,
+          avoidedTokens: 14_000,
+          requestsAfter: 2,
+          promptDropTokens: 6_500,
+          prefixRetention: 0.99,
+          pageFaults: 0,
+          statusTokens: 500,
+          hints: 0,
+          extraInput: 100,
+          extraOutput: 20,
+          extraCacheRead: 900,
+          extraCacheWrite: 0,
+          summaryTokens: 300,
+          netSavedTokens: 12_980,
+          savedCost: 0.02,
+          capexCost: 0.001,
+          netSavedCost: 0.019,
+          archivedToolCount: 1,
+          archivedRawBytes: 2_048,
+          archivedTombBytes: 256,
+          supersedesCount: 0,
+        },
+      ],
+    }
+    for (const codecs of [HOST_TYPERT.invocations, TYPERT_REMOTE.descriptors]) {
+      const overviewDesc = [...codecs].find(d => d.method === 'overview')
+      expect(overviewDesc).toBeDefined()
+      const codec = (overviewDesc as { result: { spec: { create(): { safeParse(v: unknown): { success: boolean; data?: unknown } } } } }).result.spec.create()
+      const parsed = codec.safeParse(sampleWithRow)
+      expect(parsed.success).toBe(true)
+      expect(parsed.data).toMatchObject({
+        currency: 'USD',
+        usdExchangeRate: 7.1,
+        pricingAvailable: true,
+        pricingVersion: 99,
+      })
+      const parsedRow = (parsed.data as { rows: Record<string, unknown>[] }).rows[0]!
+      expect(parsedRow).toMatchObject({
+        netSavedTokens: 12_980,
+        netSavedCost: 0.019,
+        archivedToolCount: 1,
+      })
+    }
+    overseasStore.dispose()
 
     const enabled = await remote.setPresetsAccEnabled(true, '', new AbortController().signal)
     expect(enabled.allPresetsAccReady).toBe(true)

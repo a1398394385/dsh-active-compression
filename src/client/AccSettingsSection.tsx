@@ -21,7 +21,12 @@ import type { AccOverviewSnapshot } from '../types.ts'
 import { ACC_CONFIG_GROUPS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
 import type { AccConfigView } from './config-form.ts'
 import type { NS } from './locales.ts'
-import { formatCompactTokens } from './token-format.ts'
+import {
+  formatCompactTokens,
+  formatSignedCompactTokens,
+  formatSignedCost,
+  isNegativeDisplayCost,
+} from './token-format.ts'
 import css from './AccSettingsSection.module.css'
 
 /** 前端 store 持有的加载、提交与快照状态。 */
@@ -270,6 +275,9 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
   const canToggle = snapshot !== null && snapshot.writable && snapshot.presets.length > 0 && !busy
   const nextEnableAcc = snapshot === null ? true : !snapshot.allPresetsAccReady
   const fieldDisabled = !config.shell.available || !config.shell.writable || config.shell.saving
+  const displayCurrency = snapshot?.currency ?? 'CNY'
+  const displayExchangeRate = snapshot?.usdExchangeRate ?? 7
+  const negNetCost = isNegativeDisplayCost(summary.totalNetSavedCost, displayCurrency, displayExchangeRate)
 
   return (
     <section className={css.section}>
@@ -416,6 +424,24 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                 <span className={css.statLabel}>{t('statTotalAvoided')}</span>
               </div>
               <div className={css.stat}>
+                <span className={css.statValue}>{formatSignedCompactTokens(summary.totalNetSavedTokens)}</span>
+                <span className={css.statLabel}>{t('statNetSavedTokens')}</span>
+              </div>
+              <div className={css.stat}>
+                <span
+                  className={`${css.statValue} ${
+                    summary.totalNetSavedCost === null
+                      ? ''
+                      : negNetCost
+                        ? css.statValueNegative
+                        : css.statValuePositive
+                  }`}
+                >
+                  {formatSignedCost(summary.totalNetSavedCost, displayCurrency, displayExchangeRate)}
+                </span>
+                <span className={css.statLabel}>{t('statNetSavedCost')}</span>
+              </div>
+              <div className={css.stat}>
                 <span className={css.statValue}>{formatCompactTokens(summary.averageSummaryTokens)}</span>
                 <span className={css.statLabel}>{t('statAverageSummary')}</span>
               </div>
@@ -481,6 +507,10 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                       <Metric label={t('metricRequests')} value={intFormatter.format(row.requestsAfter)} />
                       <Metric label={t('metricRetention')} value={formatPercent(row.prefixRetention)} />
                       <Metric label={t('metricPageFaults')} value={intFormatter.format(row.pageFaults)} />
+                      <Metric
+                        label={t('metricNetSavedCost')}
+                        value={formatSignedCost(row.netSavedCost, displayCurrency, displayExchangeRate)}
+                      />
                     </span>
                     <span className={css.historyMetrics}>
                       <Metric label={t('metricExtraInput')} value={formatCompactTokens(row.extraInput)} />

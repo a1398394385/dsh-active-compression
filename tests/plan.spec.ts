@@ -116,13 +116,14 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(27)
+    expect(Object.keys(dict)).toHaveLength(28)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
   it('defaults only the enum and unit fields, leaving numbers to resolveConfig', () => {
     expect(plainValues(Config({}))).toEqual({
       sessionPanelSection: true,
+      pricingRegion: 'domestic',
       thinkingMode: 'independent',
       l1: undefined,
       l1Unit: 'percent',
@@ -178,8 +179,17 @@ describe('configuration', () => {
       imageTargetKB: ACC_IMAGE_DEFAULTS.targetKB,
       imageMaxKB: ACC_IMAGE_DEFAULTS.maxKB,
     })
-    expect(resolveConfig({ thinkingMode: 'with-tools', tailTurns: 0, imageCompression: false, imageMaxDimension: 1280 })).toMatchObject({
+    expect(resolveConfig({
+      thinkingMode: 'with-tools',
+      pricingRegion: 'overseas',
+      pricingUrl: 'https://mirror.example/pricing.json',
+      tailTurns: 0,
+      imageCompression: false,
+      imageMaxDimension: 1280,
+    })).toMatchObject({
       lines: { l1: 25, l2: 50, l3: 80 },
+      pricingRegion: 'overseas',
+      pricingUrl: 'https://mirror.example/pricing.json',
       thinkingMode: 'with-tools',
       tailTurns: 0,
       imageCompression: false,

@@ -335,7 +335,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px 16px;
   margin-top: 12px;
 }
@@ -353,6 +353,14 @@
   line-height: 24px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+}
+
+.statValuePositive {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.statValueNegative {
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .statLabel {
@@ -471,6 +479,10 @@
 }
 
 @media (max-width: 560px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
   .row {
     flex-direction: column;
     align-items: stretch;

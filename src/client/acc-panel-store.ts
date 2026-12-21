@@ -18,6 +18,9 @@ export interface AccPanelFeedState {
   readonly status: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
   readonly refreshing: boolean
   readonly rows: readonly AccCompressionStatRow[]
+  readonly currency: 'CNY' | 'USD'
+  readonly usdExchangeRate: number
+  readonly pricingAvailable: boolean
   readonly error: string | null
   readonly fetchedAt: number | null
 }
@@ -34,8 +37,9 @@ export interface AccPanelSummary {
   readonly strong: number
   readonly forced: number
   readonly averageSummaryTokens: number
-  readonly releasedTokens: number
-  readonly measuredCount: number
+  readonly netSavedTokens: number
+  readonly netSavedCost: number | null
+  readonly pricedCount: number
   readonly archivedTools: number
   readonly archivedRawBytes: number
   readonly archivedTombBytes: number
@@ -153,8 +157,9 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
   let strong = 0
   let forced = 0
   let summaryTokens = 0
-  let releasedTokens = 0
-  let measuredCount = 0
+  let netSavedTokens = 0
+  let netSavedCostSum = 0
+  let pricedCount = 0
   let archivedTools = 0
   let archivedRawBytes = 0
   let archivedTombBytes = 0
@@ -164,11 +169,14 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
     else normal += 1
     if (row.forced) forced += 1
     summaryTokens += Math.max(0, row.summaryTokens)
-    if (hasMeasuredDrop(row)) {
-      measuredCount += 1
-      releasedTokens += Math.max(0, row.promptDropTokens)
-    } else {
-      releasedTokens += Math.max(0, row.savedTokens)
+    const rowNetTokens = typeof row.netSavedTokens === 'number' && Number.isFinite(row.netSavedTokens)
+      ? row.netSavedTokens
+      : (hasMeasuredDrop(row) ? Math.max(0, row.promptDropTokens) : Math.max(0, row.savedTokens))
+        * Math.max(0, row.requestsAfter)
+    netSavedTokens += rowNetTokens
+    if (typeof row.netSavedCost === 'number' && Number.isFinite(row.netSavedCost)) {
+      pricedCount += 1
+      netSavedCostSum += row.netSavedCost
     }
     archivedTools += Math.max(0, Math.round(row.archivedToolCount ?? 0))
     archivedRawBytes += Math.max(0, row.archivedRawBytes ?? 0)
@@ -181,8 +189,9 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
     strong,
     forced,
     averageSummaryTokens: rows.length === 0 ? 0 : Math.round(summaryTokens / rows.length),
-    releasedTokens,
-    measuredCount,
+    netSavedTokens,
+    netSavedCost: pricedCount === 0 ? null : netSavedCostSum,
+    pricedCount,
     archivedTools,
     archivedRawBytes,
     archivedTombBytes,
@@ -207,6 +216,9 @@ export function createAccPanelFeed(): AccPanelFeed {
     status: 'idle',
     refreshing: false,
     rows: [],
+    currency: 'CNY',
+    usdExchangeRate: 7,
+    pricingAvailable: false,
     error: null,
     fetchedAt: null,
   })
@@ -283,6 +295,9 @@ export function createAccPanelFeed(): AccPanelFeed {
           status: 'ready',
           refreshing: false,
           rows: result.value.rows,
+          currency: result.value.currency ?? 'CNY',
+          usdExchangeRate: result.value.usdExchangeRate ?? 7,
+          pricingAvailable: result.value.pricingAvailable ?? false,
           error: null,
           fetchedAt: Date.now(),
         })
@@ -316,7 +331,16 @@ export function createAccPanelFeed(): AccPanelFeed {
       remote = next
       if (next === null) {
         inflightController?.abort()
-        store.set({ status: 'unavailable', refreshing: false, rows: [], error: null, fetchedAt: null })
+        store.set({
+          status: 'unavailable',
+          refreshing: false,
+          rows: [],
+          currency: 'CNY',
+          usdExchangeRate: 7,
+          pricingAvailable: false,
+          error: null,
+          fetchedAt: null,
+        })
         return
       }
       if (started && !disposed) void refresh(false)

@@ -14,11 +14,20 @@ import {
   type AccParams,
   type TokenUnit,
 } from './plan.ts'
+import type { PricingRegion } from './pricing.ts'
 
 /** Deployment configuration of the ACC compaction plugin; every field has a default. */
 export interface Config {
   /** Whether to show per-session compression metrics in the right Session panel. */
   sessionPanelSection?: boolean
+  /** 云端定价镜像区域与展示货币：`domestic`（Gitee / ￥）或 `overseas`（GitHub / $）。 */
+  pricingRegion?: PricingRegion
+  /** 仅组合层覆写：显式定价镜像 JSON URL（优先级最高）。 */
+  pricingUrl?: string
+  /** 仅组合层覆写：国内镜像 JSON URL。 */
+  pricingUrlDomestic?: string
+  /** 仅组合层覆写：海外镜像 JSON URL。 */
+  pricingUrlOverseas?: string
   /**
    * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
    * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
@@ -88,6 +97,7 @@ const UNIT = z.union([z.const('fixed'), z.const('percent')])
  */
 export const Config = z.object({
   sessionPanelSection: z.boolean().default(true).volatile(),
+  pricingRegion: z.union([z.const('domestic'), z.const('overseas')]).default('domestic').volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
   l1: z.number().step(1).min(0).volatile(),
@@ -121,6 +131,12 @@ export const Config = z.object({
 export interface ResolvedConfig {
   /** 是否在右侧会话面板中显示当前会话的压缩数据分栏。 */
   readonly sessionPanelSection: boolean
+  /** 云端定价表镜像区域（`domestic` 展示人民币，`overseas` 展示美元）。 */
+  readonly pricingRegion: PricingRegion
+  /** 组合级云端定价覆写地址（仅 `cordis.yml` / Loader 传入时生效）。 */
+  readonly pricingUrl?: string
+  readonly pricingUrlDomestic?: string
+  readonly pricingUrlOverseas?: string
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
   readonly l1Unit: TokenUnit
@@ -196,6 +212,14 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
   }
   return Object.freeze({
     sessionPanelSection: config.sessionPanelSection ?? true,
+    pricingRegion: config.pricingRegion ?? 'domestic',
+    ...(typeof config.pricingUrl === 'string' && config.pricingUrl !== '' ? { pricingUrl: config.pricingUrl } : {}),
+    ...(typeof config.pricingUrlDomestic === 'string' && config.pricingUrlDomestic !== ''
+      ? { pricingUrlDomestic: config.pricingUrlDomestic }
+      : {}),
+    ...(typeof config.pricingUrlOverseas === 'string' && config.pricingUrlOverseas !== ''
+      ? { pricingUrlOverseas: config.pricingUrlOverseas }
+      : {}),
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),
     l1Unit: config.l1Unit ?? 'percent',

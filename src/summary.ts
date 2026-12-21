@@ -15,6 +15,9 @@ export function summarizeAccRows(rows: readonly AccCompressionStatRow[]): AccSta
   let forcedCompressions = 0
   let totalSavedTokens = 0
   let totalAvoidedTokens = 0
+  let totalNetSavedTokens = 0
+  let totalNetSavedCostSum = 0
+  let pricedCompressions = 0
   let totalCompressedBlocks = 0
   let totalSummaryTokens = 0
   let totalExtraInput = 0
@@ -29,6 +32,11 @@ export function summarizeAccRows(rows: readonly AccCompressionStatRow[]): AccSta
     if (row.forced) forcedCompressions += 1
     totalSavedTokens += row.savedTokens
     totalAvoidedTokens += row.avoidedTokens
+    totalNetSavedTokens += row.netSavedTokens
+    if (row.netSavedCost !== null) {
+      pricedCompressions += 1
+      totalNetSavedCostSum += row.netSavedCost
+    }
     totalCompressedBlocks += row.compressedCount
     totalSummaryTokens += row.summaryTokens
     totalExtraInput += row.extraInput
@@ -45,6 +53,9 @@ export function summarizeAccRows(rows: readonly AccCompressionStatRow[]): AccSta
     forcedCompressions,
     totalSavedTokens,
     totalAvoidedTokens,
+    totalNetSavedTokens,
+    totalNetSavedCost: pricedCompressions === 0 ? null : totalNetSavedCostSum,
+    pricedCompressions,
     totalCompressedBlocks,
     averageSummaryTokens: rows.length === 0 ? 0 : Math.round(totalSummaryTokens / rows.length),
     totalExtraInput,

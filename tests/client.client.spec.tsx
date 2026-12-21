@@ -65,6 +65,9 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
       forcedCompressions: 1,
       totalSavedTokens: 1_250_000,
       totalAvoidedTokens: 12_404_000,
+      totalNetSavedTokens: 12_390_000,
+      totalNetSavedCost: 3.5,
+      pricedCompressions: 1,
       totalCompressedBlocks: 12,
       averageSummaryTokens: 12_500,
       totalExtraInput: 300,
@@ -74,6 +77,9 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
       totalPageFaults: 1,
       averageRequestsAfter: 6,
     },
+    currency: 'CNY',
+    usdExchangeRate: 7,
+    pricingAvailable: true,
     rows: [
       {
         id: 's1:5',
@@ -104,6 +110,10 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         extraCacheRead: 900,
         extraCacheWrite: 0,
         summaryTokens: 450,
+        netSavedTokens: 960,
+        savedCost: 3.6,
+        capexCost: 0.1,
+        netSavedCost: 3.5,
         supersedesCount: 0,
       },
       {
@@ -133,6 +143,10 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         extraCacheRead: 1_800,
         extraCacheWrite: 0,
         summaryTokens: 24_550,
+        netSavedTokens: 12_389_040,
+        savedCost: null,
+        capexCost: null,
+        netSavedCost: null,
         supersedesCount: 1,
       },
     ],
@@ -291,6 +305,8 @@ describe('active-compression client settings & stats section', () => {
 
     // Aggregate cards recompute over the selected range; both fixtures are far in the past.
     expect(screen.getByText('12.40M')).toBeTruthy()
+    expect(screen.getByText('12.39M')).toBeTruthy()
+    expect(screen.getAllByText('3.50￥')).toHaveLength(2)
     expect(screen.getByText('avoided 24.0K')).toBeTruthy()
     expect(screen.getByText('80%')).toBeTruthy()
     const rangeSelect = screen.getByLabelText('Time range') as HTMLSelectElement
@@ -376,7 +392,9 @@ describe('active-compression client settings & stats section', () => {
             rows: [],
             summary: {
               totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
-              totalSavedTokens: 0, totalAvoidedTokens: 0, totalCompressedBlocks: 0, averageSummaryTokens: 0,
+              totalSavedTokens: 0, totalAvoidedTokens: 0,
+              totalNetSavedTokens: 0, totalNetSavedCost: null, pricedCompressions: 0,
+              totalCompressedBlocks: 0, averageSummaryTokens: 0,
               totalExtraInput: 0, totalExtraOutput: 0, totalExtraCacheRead: 0, totalExtraCacheWrite: 0,
               totalPageFaults: 0, averageRequestsAfter: 0,
             },
@@ -392,7 +410,8 @@ describe('active-compression client settings & stats section', () => {
           rows: [],
           summary: {
             totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
-            totalSavedTokens: 0, totalCompressedBlocks: 0, averageSummaryTokens: 0,
+            totalSavedTokens: 0, totalNetSavedTokens: 0, totalNetSavedCost: null, pricedCompressions: 0,
+            totalCompressedBlocks: 0, averageSummaryTokens: 0,
           },
         }),
       }
@@ -536,9 +555,10 @@ describe('active-compression client settings & stats section', () => {
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
-    expect(fields).toHaveLength(18)
+    expect(fields).toHaveLength(19)
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('sessionPanelSection')
-    expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
+    expect(fields[1]?.getAttribute('data-acc-field')).toBe('pricingRegion')
+    expect(fields[2]?.getAttribute('data-acc-field')).toBe('thinkingMode')
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
@@ -577,11 +597,13 @@ describe('active-compression client settings & stats section', () => {
       method: index === 0 ? ('strong' as const) : ('normal' as const),
       forced: index === 0,
       promptDropTokens: index === 0 ? null : 2_000,
+      netSavedTokens: index === 0 ? -500 : 3_000,
+      netSavedCost: index === 0 ? -0.35 : null,
       ...(index === 0 ? { archivedToolCount: 2, archivedRawBytes: 8_192, archivedTombBytes: 512 } : {}),
     }))
-    const snapshot = makeSnapshot({ rows: [...makeSnapshot().rows, ...extraRows] })
-    const overview = vi.fn(async () => ({ ok: true as const, value: snapshot }))
-    const toggle = vi.fn(async () => ({ ok: true as const, value: snapshot }))
+    let currentSnapshot = makeSnapshot({ rows: [...makeSnapshot().rows, ...extraRows] })
+    const overview = vi.fn(async () => ({ ok: true as const, value: currentSnapshot }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: currentSnapshot }))
     const mutate = vi.fn(async () => true)
     let configSnapshot = { status: 'ready' as const, value: {}, base: {}, user: {}, writable: true, revision: 3 }
     const configListeners = new Set<() => void>()
@@ -702,13 +724,18 @@ describe('active-compression client settings & stats section', () => {
     })
     expect(s1Render.container.querySelector('[data-acc-panel-badge]')?.textContent).toContain('1')
     expect(s1Render.container.textContent).toContain('64.0k / 100k · 64%')
+    expect(s1Render.container.textContent).toContain('Tokens saved')
+    expect(s1Render.container.textContent).toContain('Est. cost saved')
+    expect(s1Render.container.textContent).toContain('960')
+    expect(s1Render.container.textContent).toContain('3.50￥')
+    expect(s1Render.container.textContent).not.toContain('Compressions')
     expect(s1Render.container.textContent).toContain('18.0k → 17.5k')
     expect(s1Render.container.textContent).toContain('↓500')
     expect(s1Render.container.textContent).not.toContain('≈−12.0k')
     expect(s1Render.container.textContent).not.toContain('Tombstones')
     s1Render.unmount()
 
-    // 3) s-many 含 5 条记录、forced 与可选墓碑字段：校验折叠展开、! 强制提示和可选墓碑展示。
+    // 3) s-many 含 5 条记录、forced、负净省与可选墓碑字段：校验折叠展开、! 强制提示、负费用与美元切换即时同步。
     const manyRender = render(
       <AccSessionSection
         sessionId={brandString<SessionId>('s-many')}
@@ -728,11 +755,31 @@ describe('active-compression client settings & stats section', () => {
       expect(manyRender.container.querySelectorAll('[data-acc-panel-entry]')).toHaveLength(4)
     })
     expect(manyRender.container.textContent).toContain('1 triggered by forced round')
+    expect(manyRender.container.textContent).toContain('−0.35￥')
     expect(manyRender.container.textContent).toContain('Tombstones: 2')
     expect(manyRender.container.textContent).toContain('Show 1 more')
     fireEvent.click(manyRender.getByRole('button', { name: 'Show 1 more' }))
     expect(manyRender.container.querySelectorAll('[data-acc-panel-entry]')).toHaveLength(5)
     expect(manyRender.container.textContent).toContain('Show less')
+
+    // 3.5) 切换定价区域到 overseas 后保存配置：立刻触发重新拉取并切换展示为 USD ($)。
+    currentSnapshot = makeSnapshot({
+      currency: 'USD',
+      usdExchangeRate: 7,
+      rows: [...makeSnapshot().rows, ...extraRows],
+    })
+    configSnapshot = {
+      status: 'ready' as const,
+      value: { pricingRegion: 'overseas' },
+      base: {},
+      user: { pricingRegion: 'overseas' },
+      writable: true,
+      revision: 4,
+    }
+    for (const listener of configListeners) listener()
+    await waitFor(() => {
+      expect(manyRender.container.textContent).toContain('−0.05$')
+    })
 
     // 4) 热关闭 sessionPanelSection 开关后分栏实时退隐。
     configSnapshot = {

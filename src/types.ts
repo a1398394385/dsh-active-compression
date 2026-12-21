@@ -83,6 +83,17 @@ export interface AccCompressionStatRow {
   extraOutput: number
   /** 本次生成的摘要文本估算 token。 */
   summaryTokens: number
+  /**
+   * 净避免消耗的 token：按 `(promptDropTokens ?? savedTokens) × 同模型后续有效请求数`
+   * 扣除本次压缩额外输出与独立 `context_status` 轮次消耗（无后续请求时可为负）。
+   */
+  netSavedTokens: number
+  /** 按 `model-price-table` 逐请求计算避免缓存读的毛节省金额（人民币元）；未实测或无定价时为 `null`。 */
+  savedCost: number | null
+  /** 压缩额外花费（首轮重建缓存溢价税 + 压缩输出费 + 独立状态调用费，人民币元）；无定价或未实测时为 `null`。 */
+  capexCost: number | null
+  /** 净节省金额（人民币元 = `savedCost - capexCost`）；无定价或未实测时为 `null`。 */
+  netSavedCost: number | null
   /** 本次折叠前可选墓碑归档的工具结果数量；未启用或旧记录缺省。 */
   archivedToolCount?: number
   /** 被归档工具结果的原始 UTF-8 字节数。 */
@@ -105,6 +116,12 @@ export interface AccStatsSummary {
   totalSavedTokens: number
   /** 累计避免 token（每条记录 `avoidedTokens` 之和）。 */
   totalAvoidedTokens: number
+  /** 累计净避免消耗 token（每条记录 `netSavedTokens` 之和）。 */
+  totalNetSavedTokens: number
+  /** 累计预估净节省金额（人民币元）；无任何可计价记录时为 `null`。 */
+  totalNetSavedCost: number | null
+  /** 已成功匹配定价并参与净节省统计的压缩次数。 */
+  pricedCompressions: number
   /** 累计折叠块数量之和。 */
   totalCompressedBlocks: number
   /** 单次摘要平均估算 token（无记录时为 0）。 */
@@ -135,6 +152,14 @@ export interface AccOverviewSnapshot {
   summary: AccStatsSummary
   /** 按时间倒序排列的压缩记录明细。 */
   rows: readonly AccCompressionStatRow[]
+  /** 当前配置决定的费用展示货币；金额本体始终以 RMB 传输。 */
+  currency: 'CNY' | 'USD'
+  /** 用于将 RMB 换算为 USD 的汇率（人民币 / 1 美元）。 */
+  usdExchangeRate: number
+  /** 当前 Host 是否加载到有效定价镜像。 */
+  pricingAvailable: boolean
+  /** 已加载定价镜像的版本号（可用时存在）。 */
+  pricingVersion?: number
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
