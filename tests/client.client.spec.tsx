@@ -2,15 +2,24 @@
 import assert from 'node:assert/strict'
 import { useEffect, useState } from 'react'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { allowAllAccess, contextMenuHook } from './client-test-runtime-stub.ts'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { RemoteError, type RemoteResult, type TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  apply, AccSettingsSection, NS, type AccSettingsInjected, type AccSettingsSectionProps,
+  apply,
+  AccSessionBadge,
+  AccSessionSection,
+  AccSettingsSection,
+  NS,
+  type AccSessionPanelInjected,
+  type AccSettingsInjected,
+  type AccSettingsSectionProps,
 } from '../src/client/index.ts'
 import type { AccOverviewSnapshot } from '../src/types.ts'
 
@@ -182,7 +191,11 @@ async function setupClient(
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({
     name: 'root',
-    children: { 'settings.section': { kind: 'list', scope: 'root' } },
+    children: {
+      'settings.section': { kind: 'list', scope: 'root' },
+      'conversation.session.panel.section': { kind: 'list', scope: 'session' },
+      'conversation.session.panel.section.actions': { kind: 'keyed', scope: 'session' },
+    },
   } as never, () => null)
 
   const fiber = ctx.plugin({
@@ -522,7 +535,10 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
-    expect(document.querySelectorAll('[data-acc-field]')).toHaveLength(17)
+    const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
+    expect(fields).toHaveLength(18)
+    expect(fields[0]?.getAttribute('data-acc-field')).toBe('sessionPanelSection')
+    expect(fields[1]?.getAttribute('data-acc-field')).toBe('thinkingMode')
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
@@ -543,11 +559,193 @@ describe('active-compression client settings & stats section', () => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
     })
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Off' }))
+    const imageField = document.querySelector('[data-acc-field="imageCompression"]') as HTMLElement
+    fireEvent.click(within(imageField).getByRole('tab', { name: 'Off' }))
     await waitFor(() => { expect(save.disabled).toBe(false) })
     fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['imageCompression'], value: false }], 3)
+    })
+  })
+
+  it('saves sessionPanelSection toggle above thinking mode and renders the session panel section', async () => {
+    const extraRows = Array.from({ length: 5 }, (_, index) => ({
+      ...makeSnapshot().rows[0]!,
+      id: `s-many:${index + 1}`,
+      sessionId: 's-many',
+      seq: index + 1,
+      method: index === 0 ? ('strong' as const) : ('normal' as const),
+      forced: index === 0,
+      promptDropTokens: index === 0 ? null : 2_000,
+      ...(index === 0 ? { archivedToolCount: 2, archivedRawBytes: 8_192, archivedTombBytes: 512 } : {}),
+    }))
+    const snapshot = makeSnapshot({ rows: [...makeSnapshot().rows, ...extraRows] })
+    const overview = vi.fn(async () => ({ ok: true as const, value: snapshot }))
+    const toggle = vi.fn(async () => ({ ok: true as const, value: snapshot }))
+    const mutate = vi.fn(async () => true)
+    let configSnapshot = { status: 'ready' as const, value: {}, base: {}, user: {}, writable: true, revision: 3 }
+    const configListeners = new Set<() => void>()
+    const mirror = {
+      getSnapshot: () => ({
+        status: 'ready' as const,
+        view: { namespaces: [{ ns: 'active-compression' }], writable: true, hasDocument: true },
+        error: null,
+      }),
+      subscribe: () => () => {},
+      ensure: async () => {},
+    }
+    const configForms = {
+      describe: () => mirror,
+      get: () => ({
+        getSnapshot: () => configSnapshot,
+        subscribe: (listener: () => void) => {
+          configListeners.add(listener)
+          return () => { configListeners.delete(listener) }
+        },
+        mutate,
+      }),
+    }
+
+    const { ctx, injected } = await setupClient(overview, toggle, configForms)
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByLabelText('Show stats in Session panel')).toBeTruthy() })
+    const toggleField = document.querySelector('[data-acc-field="sessionPanelSection"]') as HTMLElement
+    fireEvent.click(within(toggleField).getByRole('tab', { name: 'Off' }))
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    await waitFor(() => { expect(save.disabled).toBe(false) })
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['sessionPanelSection'], value: false }], 3)
+    })
+
+    // 校验右侧会话面板插槽与标题角标注册，并测试渲染契约。
+    await waitFor(() => {
+      expect(ctx.slots.entries('conversation.session.panel.section')).toHaveLength(1)
+      expect(ctx.slots.entries('conversation.session.panel.section.actions')).toHaveLength(1)
+    })
+    const sectionEntry = ctx.slots.entries('conversation.session.panel.section')[0]!
+    const badgeEntry = ctx.slots.entries('conversation.session.panel.section.actions')[0]!
+    expect((sectionEntry.options as { id?: string; order?: number }).id).toBe('active-compression')
+    expect((sectionEntry.options as { id?: string; order?: number }).order).toBe(50)
+    expect(resolveSlotLabel((sectionEntry.options as { label?: string | (() => string) }).label)).toBe('Context compaction')
+
+    const panelInjected = (sectionEntry.inject as () => AccSessionPanelInjected)()
+    const badgeInjected = (badgeEntry.inject as () => AccSessionPanelInjected)()
+    const t = ctx.locale.bind(NS)
+    const noopUseProjection = ((key: string) =>
+      key === 'contextPressure' ? { projectedTokens: 64_000, contextWindow: 100_000 } : undefined) as never
+
+    // 1) 无记录会话应返回 null 以便宿主面板自动隐藏标题与空白分栏。
+    const emptyRender = render(
+      <>
+        <AccSessionBadge
+          sessionId={brandString<SessionId>('empty-session')}
+          t={t}
+          useSessions={unusedHook}
+          useSessionRetainInfo={unusedHook}
+          useSessionAccess={unusedHook}
+          useSession={unusedHook}
+          useProjection={noopUseProjection}
+          useAccess={unusedHook}
+          {...badgeInjected}
+        />
+        <AccSessionSection
+          sessionId={brandString<SessionId>('empty-session')}
+          presentation="docked"
+          dismissOverlay={() => {}}
+          t={t}
+          useSessions={unusedHook}
+          useSessionRetainInfo={unusedHook}
+          useSessionAccess={unusedHook}
+          useSession={unusedHook}
+          useProjection={noopUseProjection}
+          useAccess={unusedHook}
+          {...panelInjected}
+        />
+      </>,
+    )
+    expect(emptyRender.container.textContent).toBe('')
+    emptyRender.unmount()
+
+    // 2) s1 具备实测 promptDropTokens：优先显示实测降幅、隐藏估算释放、不显示墓碑条。
+    const s1Render = render(
+      <>
+        <AccSessionBadge
+          sessionId={brandString<SessionId>('s1')}
+          t={t}
+          useSessions={unusedHook}
+          useSessionRetainInfo={unusedHook}
+          useSessionAccess={unusedHook}
+          useSession={unusedHook}
+          useProjection={noopUseProjection}
+          useAccess={unusedHook}
+          {...badgeInjected}
+        />
+        <AccSessionSection
+          sessionId={brandString<SessionId>('s1')}
+          presentation="docked"
+          dismissOverlay={() => {}}
+          t={t}
+          useSessions={unusedHook}
+          useSessionRetainInfo={unusedHook}
+          useSessionAccess={unusedHook}
+          useSession={unusedHook}
+          useProjection={noopUseProjection}
+          useAccess={unusedHook}
+          {...panelInjected}
+        />
+      </>,
+    )
+    await waitFor(() => {
+      expect(s1Render.container.querySelector('[data-acc-session-panel]')).toBeTruthy()
+    })
+    expect(s1Render.container.querySelector('[data-acc-panel-badge]')?.textContent).toContain('1')
+    expect(s1Render.container.textContent).toContain('64.0k / 100k · 64%')
+    expect(s1Render.container.textContent).toContain('18.0k → 17.5k')
+    expect(s1Render.container.textContent).toContain('↓500')
+    expect(s1Render.container.textContent).not.toContain('≈−12.0k')
+    expect(s1Render.container.textContent).not.toContain('Tombstones')
+    s1Render.unmount()
+
+    // 3) s-many 含 5 条记录、forced 与可选墓碑字段：校验折叠展开、! 强制提示和可选墓碑展示。
+    const manyRender = render(
+      <AccSessionSection
+        sessionId={brandString<SessionId>('s-many')}
+        presentation="docked"
+        dismissOverlay={() => {}}
+        t={t}
+        useSessions={unusedHook}
+        useSessionRetainInfo={unusedHook}
+        useSessionAccess={unusedHook}
+        useSession={unusedHook}
+        useProjection={noopUseProjection}
+        useAccess={unusedHook}
+        {...panelInjected}
+      />,
+    )
+    await waitFor(() => {
+      expect(manyRender.container.querySelectorAll('[data-acc-panel-entry]')).toHaveLength(4)
+    })
+    expect(manyRender.container.textContent).toContain('1 triggered by forced round')
+    expect(manyRender.container.textContent).toContain('Tombstones: 2')
+    expect(manyRender.container.textContent).toContain('Show 1 more')
+    fireEvent.click(manyRender.getByRole('button', { name: 'Show 1 more' }))
+    expect(manyRender.container.querySelectorAll('[data-acc-panel-entry]')).toHaveLength(5)
+    expect(manyRender.container.textContent).toContain('Show less')
+
+    // 4) 热关闭 sessionPanelSection 开关后分栏实时退隐。
+    configSnapshot = {
+      status: 'ready' as const,
+      value: { sessionPanelSection: false },
+      base: {},
+      user: { sessionPanelSection: false },
+      writable: true,
+      revision: 4,
+    }
+    for (const listener of configListeners) listener()
+    await waitFor(() => {
+      expect(manyRender.container.querySelector('[data-acc-session-panel]')).toBeNull()
     })
   })
 

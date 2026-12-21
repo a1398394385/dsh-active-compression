@@ -17,6 +17,8 @@ import {
 
 /** Deployment configuration of the ACC compaction plugin; every field has a default. */
 export interface Config {
+  /** Whether to show per-session compression metrics in the right Session panel. */
+  sessionPanelSection?: boolean
   /**
    * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
    * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
@@ -85,6 +87,7 @@ const UNIT = z.union([z.const('fixed'), z.const('percent')])
  * 归一化后是引用包装，apply 入口一次性解包（见 src/index.ts）。
  */
 export const Config = z.object({
+  sessionPanelSection: z.boolean().default(true).volatile(),
   thinkingMode: z.union([z.const('independent'), z.const('with-tools')]).default('independent').volatile(),
   // 设置页的数字字段一律不设 schema 默认值：空值才能显示默认值提示，内置值由 resolveConfig 填充。
   l1: z.number().step(1).min(0).volatile(),
@@ -116,6 +119,8 @@ export const Config = z.object({
 
 /** 校验后的配置：token 类字段按各自的单位保存，换算延后到窗口可知时。 */
 export interface ResolvedConfig {
+  /** 是否在右侧会话面板中显示当前会话的压缩数据分栏。 */
+  readonly sessionPanelSection: boolean
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
   readonly l1Unit: TokenUnit
@@ -190,6 +195,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     l3: config.l3 ?? defaults.l3,
   }
   return Object.freeze({
+    sessionPanelSection: config.sessionPanelSection ?? true,
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),
     l1Unit: config.l1Unit ?? 'percent',

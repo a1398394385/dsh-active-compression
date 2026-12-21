@@ -76,6 +76,7 @@
       "inject": [
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
@@ -92,6 +93,8 @@
     "@deepseek-ai/dsh-agent": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-agent-preset-registry": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-attachment": ">=0.3.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-client-ui-session": ">=0.3.0-rc.2 <0.4.0",
+    "@deepseek-ai/dsh-client-ui-session-panel": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-commands": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-compaction": ">=0.3.0-rc.2 <0.4.0",
     "@deepseek-ai/dsh-compaction-basic": ">=0.3.0-rc.2 <0.4.0",
@@ -112,6 +115,12 @@
       "optional": true
     },
     "@deepseek-ai/dsh-attachment": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-ui-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-ui-session-panel": {
       "optional": true
     },
     "@deepseek-ai/dsh-commands": {
@@ -143,6 +152,8 @@
     "@deepseek-ai/dsh-client-store": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-session-panel": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-tool": "0.3.0-rc.2",

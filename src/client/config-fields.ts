@@ -9,6 +9,7 @@ import type { AccCompactionLocaleKey } from './locales.ts'
 
 /** 设置页可编辑的部署配置字段。 */
 export type AccConfigField =
+  | 'sessionPanelSection'
   | 'thinkingMode'
   | 'l1'
   | 'l1Unit'
@@ -93,6 +94,14 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
     id: 'units',
     titleKey: 'groupUnits',
     fields: [
+      {
+        field: 'sessionPanelSection',
+        kind: 'boolean',
+        labelKey: 'fieldSessionPanelSectionLabel',
+        hintKey: 'fieldSessionPanelSectionHint',
+        trueLabelKey: 'choiceImageOn',
+        falseLabelKey: 'choiceImageOff',
+      },
       {
         field: 'thinkingMode',
         kind: 'choice',

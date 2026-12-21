@@ -7,6 +7,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -14,6 +16,12 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import remote from 'dsh-active-compression/remote'
 import type { AccOverviewSnapshot } from '../types.ts'
 import { AccSettingsSection, type AccOverviewState, type AccSettingsInjected } from './AccSettingsSection.tsx'
+import {
+  AccSessionBadge,
+  AccSessionSection,
+  type AccSessionPanelInjected,
+} from './AccSessionSection.tsx'
+import { createAccPanelFeed } from './acc-panel-store.ts'
 import { CompressToolCard } from './CompressToolCard.tsx'
 import { StatusToolCard } from './StatusToolCard.tsx'
 import { attachConfigForm, createAccConfigStore, type ConfigFormsFace } from './config-form.ts'
@@ -21,6 +29,13 @@ import { dictionaries, NS, type AccCompactionLocaleKey } from './locales.ts'
 
 export { dictionaries, NS, type AccCompactionLocaleKey } from './locales.ts'
 export { AccSettingsSection, type AccOverviewState, type AccSettingsInjected, type AccSettingsSectionProps } from './AccSettingsSection.tsx'
+export {
+  AccSessionBadge,
+  AccSessionSection,
+  type AccSessionBadgeProps,
+  type AccSessionPanelInjected,
+  type AccSessionSectionProps,
+} from './AccSessionSection.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -61,6 +76,13 @@ export async function apply(
       snapshot: null,
     })
     const configStore = createAccConfigStore()
+    const panelFeed = createAccPanelFeed()
+    panelFeed.setRemote(child.remote.activeCompression)
+    panelFeed.start()
+    child.effect(() => () => {
+      panelFeed.setRemote(null)
+      panelFeed.dispose()
+    }, 'active-compression: panel feed')
 
     // 设置服务是可选的：没有它的部署里配置区保持「未挂载」提示，统计与 Preset 开关照常工作。
     child.inject(['configForms'], (formCtx) => {
@@ -114,13 +136,21 @@ export async function apply(
       () => child.remote.activeCompression.setPresetsAccEnabled(enableAcc, entryId, lifetime.signal),
     )
 
-    child.on('connection/reset', () => { void load() })
+    child.on('connection/reset', () => {
+      void load()
+      void panelFeed.refresh(true)
+    })
 
     const injected = (): AccSettingsInjected => ({
       hooks: { accOverview: store, accConfig: configStore },
       load,
       toggleAllPresets,
       togglePreset,
+    })
+
+    const panelInjected = (): AccSessionPanelInjected => ({
+      feed: panelFeed,
+      configStore,
     })
 
     child.slots.inject('tool.call.toolview', () => [
@@ -144,6 +174,22 @@ export async function apply(
       locale: NS,
       inject: injected,
     }, AccSettingsSection))
+
+    child.slots.inject('conversation.session.panel.section', () => child.slots.register({
+      name: 'conversation.session.panel.section',
+      id: 'active-compression',
+      order: 50,
+      label: () => child.locale.bind(NS)('panelSectionTitle'),
+      locale: NS,
+      inject: panelInjected,
+    }, AccSessionSection))
+
+    child.slots.inject('conversation.session.panel.section.actions', () => child.slots.register({
+      name: 'conversation.session.panel.section.actions',
+      key: 'active-compression',
+      locale: NS,
+      inject: panelInjected,
+    }, AccSessionBadge))
   })
 
   try {
