@@ -155,6 +155,29 @@ export interface ResolvedConfig {
 export type AccRuntimeParams = AccParams & Pick<ResolvedConfig, 'thinkingMode'>
 
 /**
+ * 解包 Cordis 给 volatile 字段套的引用包装；每次读取调用 `.get()` 以获取最新快照。
+ * @param value - Loader 归一化后的配置值。
+ * @returns 纯值配置。
+ */
+export function plainConfig<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(plainConfig) as T
+  if (value !== null && typeof value === 'object') {
+    if ('get' in value && typeof value.get === 'function') return plainConfig(value.get() as T)
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plainConfig(child)])) as T
+  }
+  return value
+}
+
+/**
+ * 构造按需配置解析入口：volatile 引用变化后无需重启插件，下一次读取即生效。
+ * @param config - 插件入口收到的配置对象。
+ * @returns 按需解包并解析配置的函数。
+ */
+export function liveConfigReader(config: Config): () => ResolvedConfig {
+  return () => resolveConfig(plainConfig(config))
+}
+
+/**
  * 合并默认值；档位顺序留给 `paramsFor` 按窗口夹紧，允许乱序输入。
  * @param config - 部署提供的配置。
  * @returns 不可变的已解析配置。

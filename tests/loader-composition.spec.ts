@@ -22,6 +22,11 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { type SessionId } from '@deepseek-ai/dsh-session'
+import { PROVIDER, ROUTE, WindowAdapter, bulk, textReply, toolReply, userMessage } from './support.ts'
 import * as acc from '../src/index.ts'
 
 let root: string | undefined
@@ -109,5 +114,94 @@ describe('real Loader composition', () => {
     expect(entry?.fiber?.state).toBe(2 /* FiberState.ACTIVE */)
     const group = [...loaded.loader.entries()].find(candidate => candidate.options.name === 'cordis:group')
     expect(group?.ctx.get('compaction')).toMatchObject({ config: { auto: true } })
+  })
+
+  it('hot-applies volatile threshold updates through Loader without restarting the fiber', async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-active-compression-hot-'))
+    const configPath = join(root, 'cordis.yml')
+    await writeFile(configPath, [
+      '- id: compaction',
+      '  name: cordis:group',
+      '  group: true',
+      '  isolate:',
+      '    compaction: true',
+      '  config:',
+      '    - id: compaction-basic',
+      '      name: "@deepseek-ai/dsh-compaction-basic"',
+      '      config:',
+      '        auto: false',
+      '    - id: active-compression',
+      '      name: dsh-active-compression',
+      '      config:',
+      '        l1Unit: fixed',
+      '        l2Unit: fixed',
+      '        l3Unit: fixed',
+      '        l1: 50000',
+      '        l2: 100000',
+      '        l3: 200000',
+    ].join('\n'))
+
+    context = new Context()
+    await mountAgentLoopTestDependencies(context)
+    await context.plugin(AgentLoop, { agents: [] })
+    await context.plugin(TokenMeter)
+    context.llm.registerAdapter([PROVIDER], new WindowAdapter([
+      toolReply('c1', 'context_status', {}),
+      textReply('ok-1'),
+      toolReply('c2', 'context_status', {}),
+      textReply('ok-2'),
+    ]))
+
+    await context.plugin(Loader)
+    context.loader.builtins.include = Include
+    context.loader.builtins.group = Group
+    const internal = context.loader.internal
+    if (internal === undefined) throw new Error('Loader exposes no internal module loader')
+    context.loader.internal = new Proxy(internal, {
+      // oxlint-disable-next-line typescript/no-unsafe-return -- 只转发 Node 内部加载器自己的属性，本测试不改写它们。
+      get: (target, property) => property === 'import' ? importFixture : Reflect.get(target, property),
+    })
+    await context.loader.create({
+      name: 'cordis:include',
+      config: { path: pathToFileURL(configPath).href },
+    })
+    await context.loader.await()
+
+    const accEntry = [...context.loader.entries()].find(entry => entry.options.name === 'dsh-active-compression')
+    if (accEntry?.fiber === undefined) throw new Error('fixture: active-compression fiber missing')
+    const fiberBefore = accEntry.fiber
+
+    const agent = await context.agentLoop.create(brandString<SessionId>('loader-hot'), ROUTE)
+    agent.followup(userMessage(bulk('PROMPT_A ', 200)))
+    await agent.whenIdle()
+
+    const firstResult = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    expect(firstResult?.type === 'tool/result' ? firstResult.data.error?.code : undefined).toBe('ACC_CONTEXT_TOO_SMALL')
+    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source.kind === 'acc-hint')).toBe(false)
+
+    await accEntry.update({
+      ...accEntry.options,
+      config: {
+        ...accEntry.options.config,
+        l1: 0,
+        l2: 1,
+      },
+    })
+    expect(accEntry.fiber).toBe(fiberBefore)
+
+    agent.followup(userMessage(bulk('PROMPT_B ', 200)))
+    await agent.whenIdle()
+
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    const secondResult = results[1]
+    expect(secondResult?.type).toBe('tool/result')
+    if (secondResult?.type === 'tool/result') {
+      expect(secondResult.data.error).toBeUndefined()
+      const text = secondResult.data.message.content.map(block => block.type === 'text' ? block.text : '').join('')
+      expect(text).toContain('tier=L2')
+    }
+    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message'
+      && event.data.source.kind === 'acc-hint'
+      && event.data.content.some(block => block.type === 'text' && block.text.includes('Context total is large (L2).')))).toBe(true)
   })
 })

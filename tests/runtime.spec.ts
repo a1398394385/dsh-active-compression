@@ -3,7 +3,7 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { z } from 'zod'
-import { paramsFor, resolveConfig, type Config, type ResolvedConfig } from '../src/config.ts'
+import { liveConfigReader, paramsFor, plainConfig, resolveConfig, type Config, type ResolvedConfig } from '../src/config.ts'
 import { AccCompactionError } from '../src/error.ts'
 import { renderStatus, renderStatusHeader } from '../src/hint.ts'
 import { pricing } from '../src/measure.ts'
@@ -130,6 +130,26 @@ const PROMPT_TOKENS = 308
 const TEXT_TOKENS = 304
 /** 保留 b1 时被压的四块合计。 */
 const FOLDED_TOKENS = 2 * PROMPT_TOKENS + 2 * TEXT_TOKENS
+
+describe('liveConfigReader', () => {
+  it('unwraps volatile getters on every read without re-initializing', () => {
+    let l1 = 10_000
+    let mode: 'independent' | 'with-tools' = 'independent'
+    const raw: Config = { l1Unit: 'fixed' }
+    Reflect.set(raw, 'l1', { get: () => l1 })
+    Reflect.set(raw, 'thinkingMode', { get: () => mode })
+
+    expect(plainConfig(raw)).toEqual({ l1Unit: 'fixed', l1: 10_000, thinkingMode: 'independent' })
+    const read = liveConfigReader(raw)
+    expect(read().lines.l1).toBe(10_000)
+    expect(read().thinkingMode).toBe('independent')
+
+    l1 = 250
+    mode = 'with-tools'
+    expect(read().lines.l1).toBe(250)
+    expect(read().thinkingMode).toBe('with-tools')
+  })
+})
 
 describe('runtimeOf', () => {
   it('keeps one volatile runtime per session', () => {

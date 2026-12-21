@@ -16,7 +16,7 @@ import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { Config, resolveConfig } from './config.ts'
+import { Config, liveConfigReader } from './config.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
 import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf, createPricing } from './measure.ts'
@@ -85,30 +85,16 @@ function reportDisabled(ctx: Context, runtime: AccRuntime, reason: string): void
 }
 
 /**
- * 解包 Cordis 给 volatile 字段套的引用包装。
- * @param value - Loader 归一化后的配置值。
- * @returns 纯值配置。
- */
-function plainConfig<T>(value: T): T {
-  const wrapper = value as unknown as { get?: () => unknown }
-  if (typeof wrapper?.get === 'function') return plainConfig(wrapper.get() as T)
-  if (Array.isArray(value)) return value.map(plainConfig) as T
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plainConfig(child)])) as T
-  }
-  return value
-}
-
-/**
  * ACC 插件入口。
  * @param ctx - 插件上下文。
- * @param config - 部署配置；volatile 字段以引用包装传入，这里一次性解包。
+ * @param config - 部署配置；volatile 字段以引用包装传入，通过按需读取保持热更新。
  */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
-  const resolved = resolveConfig(plainConfig(config))
-  if (resolved.imageCompression) {
+  const readResolved = liveConfigReader(config)
+  const initial = readResolved()
+  if (initial.imageCompression) {
     ctx.inject(['attachments'], (child) => {
-      installImageRequestClamp(child, imageClampPolicyOf(resolved))
+      installImageRequestClamp(child, imageClampPolicyOf(initial))
     })
   }
   // 与 OMP 一致：ACC 会话的系统提示带上主动压缩规则；非 ACC 会话返回空串，不贡献文本。
@@ -125,7 +111,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   function isDisabled(session: Session): boolean {
     return fold.stateOf(session).broken
   }
-  const accTools = createAccTools({ config: resolved, fold })
+  const accTools = createAccTools({
+    fold,
+    get config() { return readResolved() },
+  })
   const agentTools = new AgentToolRegistry()
   for (const tool of accTools) agentTools.register(tool)
   ctx.tools.include(agentTools)
@@ -226,8 +215,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
 
     // 先拿本轮快照：上下文一旦回落到激活线以下，不能再按 forced 的失败链计数。
+    const currentConfig = readResolved()
     const snapshotForced = runtime.forced
-    let snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection, snapshotForced)
+    let snapshot = takeSnapshot(session, state, currentConfig, runtime.anchor, payload.modelSelection, snapshotForced)
     cancelForcedBelowActivation(snapshot, runtime)
 
     if (runtime.compressedThisStep) {
@@ -250,7 +240,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
     if (runtime.forced !== snapshotForced) {
       // forced 标记刚翻转：清单要按实际渲染的头部重新计价。
-      snapshot = takeSnapshot(session, state, resolved, runtime.anchor, payload.modelSelection, runtime.forced)
+      snapshot = takeSnapshot(session, state, currentConfig, runtime.anchor, payload.modelSelection, runtime.forced)
     }
 
     if (runtime.forced && snapshot.manifest.numbers.length === 0 && snapshot.view.zoneTokens === 0) {
