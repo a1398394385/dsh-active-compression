@@ -161,6 +161,7 @@ describe('runtimeOf', () => {
       manifest: null,
       anchor: null,
       milestone: 0,
+      milestoneTier: 'none',
       ultimatumShown: false,
       forced: false,
       failures: 0,
@@ -300,7 +301,31 @@ describe('decideNotices', () => {
     // 降档重置游标并解除通牒。
     runtime.ultimatumShown = true
     expect(decideNotices(atTotal(snapshot, p.l2), runtime)).toEqual([])
-    expect(runtime).toMatchObject({ milestone: 0, ultimatumShown: false })
+    expect(runtime).toMatchObject({ milestone: 0, milestoneTier: 'L1', ultimatumShown: false })
+  })
+
+  it('keeps consumed milestones across compression inside L2 and resets only on a tier change', () => {
+    const { snapshot, runtime } = fixture()
+    const span = p.l3 - p.l2
+    const secondLine = p.l2 + Math.floor(span / p.milestoneSteps) + 1
+    expect(decideNotices(atTotal(snapshot, secondLine), runtime)).toHaveLength(1)
+    expect(runtime).toMatchObject({ milestone: 2, milestoneTier: 'L2' })
+
+    // 压缩后总量回落但仍在 L2：提醒额度不恢复，重新爬回同一分界点也不重复提醒。
+    expect(decideNotices(atTotal(snapshot, p.l2 + 1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ milestone: 2, milestoneTier: 'L2' })
+    expect(decideNotices(atTotal(snapshot, secondLine), runtime)).toEqual([])
+    expect(runtime.milestone).toBe(2)
+
+    // L2→L1：档位变化，清零；在 L1 内增长不触发 L2 提醒。
+    expect(decideNotices(atTotal(snapshot, p.l1 + 1), runtime)).toEqual([])
+    expect(runtime).toMatchObject({ milestone: 0, milestoneTier: 'L1' })
+
+    // 重新跨过 L2 入口：沿用入口即触发的策略并恢复里程碑额度。
+    const reentered = decideNotices(atTotal(snapshot, p.l2 + 1), runtime)
+    expect(reentered).toHaveLength(1)
+    expect(reentered[0]).toContain(` milestone=1/${p.milestoneSteps}\n`)
+    expect(runtime).toMatchObject({ milestone: 1, milestoneTier: 'L2' })
   })
 
   it('injects a fresh forced notice on every request while forced', () => {
