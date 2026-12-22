@@ -307,7 +307,7 @@ describe('active-compression client settings & stats section', () => {
     expect(screen.getByText('12.40M')).toBeTruthy()
     expect(screen.getByText('12.39M')).toBeTruthy()
     expect(screen.getAllByText('3.50￥')).toHaveLength(2)
-    expect(screen.getByText('avoided 24.0K')).toBeTruthy()
+    expect(screen.getByText('saved 24.0K')).toBeTruthy()
     expect(screen.getByText('80%')).toBeTruthy()
     const rangeSelect = screen.getByLabelText('Time range') as HTMLSelectElement
     fireEvent.change(rangeSelect, { target: { value: '24h' } })
