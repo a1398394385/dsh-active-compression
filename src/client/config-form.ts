@@ -127,8 +127,16 @@ export function createAccConfigStore(): SnapshotStore<AccConfigView> {
   return createSnapshotStore<AccConfigView>(unavailableView())
 }
 
+/** 数字/文本输入自动保存前的防抖延迟（毫秒）。 */
+const AUTO_SAVE_DEBOUNCE_MS = 500
+
+const FIELD_KIND_BY_NAME = new Map<AccConfigField, AccConfigFieldDef['kind']>(
+  ACC_CONFIG_FIELDS.map(def => [def.field, def.kind]),
+)
+
 /**
- * 把设置服务接到配置区：解析 namespace，成功后由 `SettingsFormModel` 提供草稿与写入。
+ * 把设置服务接到配置区：解析 namespace，成功后由 `SettingsFormModel` 提供草稿与自动写入。
+ * 开关、枚举、单位切换与恢复继承值立即提交；数字与文本输入在校验合法后防抖提交。
  * @param store - 配置区的快照存储。
  * @param forms - 设置服务暴露的共享表单。
  * @returns 解绑函数，撤销订阅并释放表单模型。
@@ -138,6 +146,36 @@ export function attachConfigForm(store: SnapshotStore<AccConfigView>, forms: Con
   let model: SettingsFormModel<AccConfigSection> | undefined
   let modelStore: SnapshotStore<AccConfigView> | undefined
   let unsubscribeModel: (() => void) | undefined
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let queuedSave = false
+
+  const clearSaveTimer = (): void => {
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+  }
+
+  const commit = (): void => {
+    clearSaveTimer()
+    if (model === undefined) return
+    const shell = model.shell()
+    if (!shell.available || !shell.writable || !shell.dirty || shell.invalid) {
+      queuedSave = false
+      return
+    }
+    if (shell.saving) {
+      queuedSave = true
+      return
+    }
+    queuedSave = false
+    model.actions().save()
+  }
+
+  const scheduleCommit = (): void => {
+    clearSaveTimer()
+    saveTimer = setTimeout(commit, AUTO_SAVE_DEBOUNCE_MS)
+  }
 
   const resolve = (): void => {
     const mirrorView = mirror.getSnapshot().view
@@ -153,17 +191,32 @@ export function attachConfigForm(store: SnapshotStore<AccConfigView>, forms: Con
     if (model !== undefined) return
     const created = new SettingsFormModel<AccConfigSection>(forms.get(served), ACC_CONFIG_FIELDS.map(specFor))
     model = created
+    const rawActions = created.actions()
+    const autoActions: SettingsFormActions = {
+      ...rawActions,
+      edit: (field, value) => {
+        rawActions.edit(field, value)
+        const kind = FIELD_KIND_BY_NAME.get(field as AccConfigField)
+        if (kind === 'boolean' || kind === 'choice') commit()
+        else scheduleCommit()
+      },
+      resetField: (field) => {
+        rawActions.resetField(field)
+        commit()
+      },
+    }
     modelStore = created.bind(() => ({
       status: 'ready' as const,
       shell: created.shell(),
       fields: Object.fromEntries(
         ACC_CONFIG_FIELDS.map(def => [def.field, created.field(def.field)]),
       ) as Record<AccConfigField, SettingsFieldState>,
-      actions: created.actions(),
+      actions: autoActions,
     }))
     unsubscribeModel = modelStore.subscribe(() => {
       const next = modelStore?.getSnapshot()
       if (next !== undefined) store.set(next)
+      if (queuedSave && next !== undefined && !next.shell.saving) commit()
     })
     store.set(modelStore.getSnapshot())
   }
@@ -173,6 +226,8 @@ export function attachConfigForm(store: SnapshotStore<AccConfigView>, forms: Con
   void mirror.ensure().then(resolve, () => { store.set(unavailableView()) })
 
   return () => {
+    clearSaveTimer()
+    queuedSave = false
     unsubscribeMirror()
     unsubscribeModel?.()
     model?.dispose()

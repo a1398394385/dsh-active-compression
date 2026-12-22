@@ -9,7 +9,6 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Button,
   SegmentedControl,
-  SettingsForm,
   Tag,
   type SettingsFieldState,
   type SettingsFormActions,
@@ -293,19 +292,12 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
       <div className={css.card}>
         {config.status === 'loading' ? (
           <p className={css.muted}>{t('configLoading')}</p>
+        ) : !config.shell.available ? (
+          <p className={css.muted} role="status">{t('formUnavailable')}</p>
         ) : (
-          <SettingsForm
-            labels={{
-              unavailable: t('formUnavailable'),
-              readOnly: t('formReadOnly'),
-              saveFailed: t('formSaveFailed'),
-              save: t('formSave'),
-              saving: t('formSaving'),
-            }}
-            state={config.shell}
-            onSave={config.actions.save}
-            onDiscard={config.actions.discard}
-          >
+          <>
+            {!config.shell.writable ? <p className={css.muted} role="status">{t('formReadOnly')}</p> : null}
+            {config.shell.failed ? <p className={css.error} role="alert">{t('formSaveFailed')}</p> : null}
             <div className={css.configHead}>
               <h3 className={css.cardTitle}>{t('configTitle')}</h3>
               <UnitTip t={t} />
@@ -328,7 +320,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                 </section>
               ))}
             </div>
-          </SettingsForm>
+          </>
         )}
       </div>
 

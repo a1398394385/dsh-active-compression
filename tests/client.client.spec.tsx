@@ -562,28 +562,20 @@ describe('active-compression client settings & stats section', () => {
     expect(fields[2]?.getAttribute('data-acc-field')).toBe('thinkingMode')
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
-    expect(save.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Activation line (l1)'), { target: { value: '200' } })
-    expect(save.disabled).toBe(false)
-    fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['l1'], value: 200 }], 3)
-    })
-    await waitFor(() => { expect(save.disabled).toBe(true) })
+    }, { timeout: 1_500 })
 
     fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
-    await waitFor(() => { expect(save.disabled).toBe(false) })
-    fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
     })
 
     const imageField = document.querySelector('[data-acc-field="imageCompression"]') as HTMLElement
     fireEvent.click(within(imageField).getByRole('tab', { name: 'Off' }))
-    await waitFor(() => { expect(save.disabled).toBe(false) })
-    fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['imageCompression'], value: false }], 3)
     })
@@ -635,9 +627,6 @@ describe('active-compression client settings & stats section', () => {
     await waitFor(() => { expect(screen.getByLabelText('Show stats in Session panel')).toBeTruthy() })
     const toggleField = document.querySelector('[data-acc-field="sessionPanelSection"]') as HTMLElement
     fireEvent.click(within(toggleField).getByRole('tab', { name: 'Off' }))
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
-    await waitFor(() => { expect(save.disabled).toBe(false) })
-    fireEvent.click(save)
     await waitFor(() => {
       expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['sessionPanelSection'], value: false }], 3)
     })
