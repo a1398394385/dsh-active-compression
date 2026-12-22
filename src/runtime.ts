@@ -222,6 +222,7 @@ const SHORT_ID = /^b?(\d+)$/
  * @param keep - 要保留原文的块短号。
  * @param summary - 模型写的摘要正文。
  * @param forced - 是否处于强制轮。
+ * @param archiveEnabled - 是否为 ≥512 字符的被折叠工具结果写入无损回取索引与残桩墓碑。
  * @returns 提交结果的 JSON 文本。
  * @throws {@link AccCompactionError} 校验失败、被压集为空，或写入被会话拒绝。
  */
@@ -233,6 +234,7 @@ export function compressContext(
   keep: readonly string[],
   summary: string,
   forced: boolean,
+  archiveEnabled = false,
 ): string {
   const { params, view } = snapshot
   const manifest = runtime.manifest
@@ -309,6 +311,7 @@ export function compressContext(
     snapshot.total,
     snapshot.pricing,
     snapshot.params.thinkingMode,
+    archiveEnabled,
   )
   const record: AccCompressData = {
     ...plan.data,
@@ -353,6 +356,7 @@ export function compressContext(
     projectedTokensAfter: projectedAfter,
     tier: afterTier,
     countedAsSuccess,
+    ...(plan.data.archivedToolCount === undefined ? {} : { archivedTools: plan.data.archivedToolCount }),
     ...(!countedAsSuccess && snapshot.plan.tier === 'L2'
       ? { warning: `compressed ${reclaimedTokens} tokens is under minCompress ${params.minCompress}; allowed with warning at L2 tier.` }
       : {}),

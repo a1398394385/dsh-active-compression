@@ -15,6 +15,15 @@ import type { ContentBlock, Message, MessageSourceMap, ToolResultMessage } from 
 import { createDeveloperMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import { SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
+import {
+  ARCHIVE_MIN_CHARS,
+  extractArchiveBrief,
+  formatArchiveIndexLine,
+  formatArchiveStub,
+  renderArchiveSection,
+  toolResultPlainText,
+  type AccArchiveEntry,
+} from './archive.ts'
 import { ACC_TOOL_NAMES, type AccBlock, type AccEntry, type AccPricing, type AccView } from './blocks.ts'
 import type { AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
 import type { AccFoldState, AccNode, ToolResultRest } from './rebuild.ts'
@@ -137,6 +146,7 @@ function removedSpans(
  * @param tokensBefore - 压缩前的请求总量。
  * @param pricing - 启发式计价。
  * @param thinkingMode - with-tools 下推理块不单列，只随同消息的整组工具调用一起回收。
+ * @param archiveEnabled - 是否为 ≥512 字符的被折叠工具结果写入无损回取索引与残桩墓碑。
  * @returns 声明数据、待提交的事件序列与被压块。
  */
 export function planWrites(
@@ -151,6 +161,7 @@ export function planWrites(
   tokensBefore: number,
   pricing: AccPricing,
   thinkingMode: 'independent' | 'with-tools' = 'independent',
+  archiveEnabled = false,
 ): AccWritePlan {
   const strong = method === 'strong'
   const targets = new Set(compressed)
@@ -161,8 +172,14 @@ export function planWrites(
     }
   }
   const resultsByCall = new Map<string, AccEntry>()
+  const callNames = new Map<string, string>()
   for (const entry of view.entries) {
     if (entry.message.role === 'tool') resultsByCall.set(entry.message.toolCallId, entry)
+    if (entry.message.role === 'assistant') {
+      for (const block of entry.message.content) {
+        if (block.type === 'tool-call') callNames.set(block.id, block.name)
+      }
+    }
   }
   // ACC 自己的工具调用与结果在下一次成功压缩时随调用方一起清走：它是调用方整条移除的一部分，
   // 因此 keep、尾部保护以及尚未回执的普通调用都会阻止它（普通块的保护靠 targets 判断）。
@@ -289,17 +306,54 @@ export function planWrites(
   if (hostSeq !== null) voided.delete(hostSeq)
   const spans = removedSpans(fold.nodes, voided, hostSeq)
   const tokens = compressedBlocks.reduce((sum, block) => sum + block.tokens, 0)
+  // 可选无损归档：stub 位直接升级为带 seq 墓碑，removed 位不锁死 tool-call 而是在摘要末尾追加紧凑索引。
+  const stubTextBySeq = new Map<SessionSeq, string>()
+  const removedArchives: AccArchiveEntry[] = []
+  const archivedSeqs: SessionSeq[] = []
+  let archivedRawBytes = 0
+  let archivedTombBytes = 0
+  if (archiveEnabled) {
+    const stubSeqs = new Set(stubbed.map(stub => stub.node.seq))
+    for (const entry of view.entries) {
+      if (entry.message.role !== 'tool' || entry.node.stub) continue
+      if (accCallIds.has(entry.message.toolCallId)) continue
+      const isStub = stubSeqs.has(entry.node.seq)
+      const isRemoved = removed.has(entry.node.seq)
+      if (!isStub && !isRemoved) continue
+      const plain = toolResultPlainText(entry.message)
+      if (plain.length < ARCHIVE_MIN_CHARS) continue
+      const rawBytes = Buffer.byteLength(plain, 'utf8')
+      const archiveEntry: AccArchiveEntry = {
+        seq: entry.node.seq,
+        toolName: callNames.get(entry.message.toolCallId) ?? 'tool',
+        rawBytes,
+        brief: extractArchiveBrief(plain),
+      }
+      archivedSeqs.push(archiveEntry.seq)
+      archivedRawBytes += rawBytes
+      if (isStub) {
+        const stubText = formatArchiveStub(archiveEntry)
+        stubTextBySeq.set(archiveEntry.seq, stubText)
+        archivedTombBytes += Buffer.byteLength(stubText, 'utf8')
+      } else {
+        removedArchives.push(archiveEntry)
+        archivedTombBytes += Buffer.byteLength(formatArchiveIndexLine(archiveEntry), 'utf8')
+      }
+    }
+  }
   let depth = 1
   const previous = view.lastSummary?.message
   if (previous !== undefined && previous.role === 'user' && previous.source.kind === 'acc-summary') depth = previous.source.depth + 1
+  const archiveSection = renderArchiveSection(removedArchives)
   const text = [
     `<acc-summary depth="${depth}" method="${method}" blocks="${compressedBlocks.length}" tokens="${tokens}">`,
     CHECKPOINT_PREAMBLE,
     body.trim(),
     '</acc-summary>',
+    ...(archiveSection === '' ? [] : [archiveSection]),
   ].join('\n')
   const summaryTokens = pricing.text(text)
-  const stubTokens = stubbed.length * pricing.text(STUB_RESULT_TEXT)
+  const stubTokens = stubbed.reduce((sum, stub) => sum + pricing.text(stubTextBySeq.get(stub.node.seq) ?? STUB_RESULT_TEXT), 0)
   const data: AccCompressData = {
     hostSeq,
     voidedRanges: spans.map(span => span.range),
@@ -318,6 +372,12 @@ export function planWrites(
     tokensBefore,
     tokensAfter: Math.max(0, tokensBefore - tokens - supersededTokens + summaryTokens + stubTokens - accRemovedTokens),
     summaryTokens,
+    ...(archivedSeqs.length === 0 ? {} : {
+      archivedToolCount: archivedSeqs.length,
+      archivedRawBytes,
+      archivedTombBytes,
+      archivedSeqs,
+    }),
     supersedes,
   }
   const source: MessageSourceMap['acc-summary'] = { kind: 'acc-summary', depth, method }
@@ -353,7 +413,7 @@ export function planWrites(
         step: rest.step,
         ...(rest.error === null ? {} : { error: errorOf(rest.error) }),
         ...(rest.meta === null ? {} : { meta: rest.meta }),
-        message: deepFreeze({ ...stub.message, content: [{ type: 'text', text: STUB_RESULT_TEXT }] }),
+        message: deepFreeze({ ...stub.message, content: [{ type: 'text', text: stubTextBySeq.get(stub.node.seq) ?? STUB_RESULT_TEXT }] }),
       },
       { surfaceOp: { op: 'replace', startSeq: stub.node.seq, endSeq: stub.node.seq }, sourceEventSeqs: [stub.node.seq] },
     ])

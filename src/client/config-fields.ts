@@ -24,6 +24,7 @@ export type AccConfigField =
   | 'minCompressUnit'
   | 'summaryBudgetMax'
   | 'summaryBudgetMaxUnit'
+  | 'losslessToolArchive'
   | 'manifestRenderBudget'
   | 'tailTurns'
   | 'tailTokens'
@@ -132,6 +133,14 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
     id: 'budget',
     titleKey: 'groupBudget',
     fields: [
+      {
+        field: 'losslessToolArchive',
+        kind: 'boolean',
+        labelKey: 'fieldLosslessToolArchiveLabel',
+        hintKey: 'fieldLosslessToolArchiveHint',
+        trueLabelKey: 'choiceImageOn',
+        falseLabelKey: 'choiceImageOff',
+      },
       { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
       { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
       { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', defaults: defaultsOf('summaryBudgetMax'), labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },

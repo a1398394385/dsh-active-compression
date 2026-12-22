@@ -20,6 +20,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `ACC_NOTHING_TO_COMPRESS` — 被压集为空。
  * - `ACC_INVARIANT_VIOLATED` — 写入前的表面不变量校验失败。
  * - `ACC_FORCED_ROUND` — 强制轮内调用了 `compress_context` 以外的工具。
+ * - `ACC_ARCHIVE_NOT_FOUND` — 请求回取的 seq 不在本会话的归档白名单内，或不是工具结果事件。
  */
 export const ACC_ERROR_CODES = [
   'ACC_COMPOSITION_INVALID',
@@ -34,6 +35,7 @@ export const ACC_ERROR_CODES = [
   'ACC_NOTHING_TO_COMPRESS',
   'ACC_INVARIANT_VIOLATED',
   'ACC_FORCED_ROUND',
+  'ACC_ARCHIVE_NOT_FOUND',
 ] as const
 
 /** {@link AccCompactionError} 的失败码集合。 */

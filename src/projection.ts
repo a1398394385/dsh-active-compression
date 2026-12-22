@@ -79,6 +79,14 @@ export interface AccCompressData {
   statusTokens?: number | undefined
   /** `[compress-hint]` messages injected since the previous compression; absent on older logs. */
   hints?: number | undefined
+  /** Number of folded tool results indexed for lossless retrieval; absent when disabled or on older logs. */
+  archivedToolCount?: number | undefined
+  /** Original UTF-8 byte length of folded tool results indexed by this compression. */
+  archivedRawBytes?: number | undefined
+  /** UTF-8 byte length kept in tombstone stubs and `<acc-archives>` index lines. */
+  archivedTombBytes?: number | undefined
+  /** Original `tool/result` event seqs archived by this compression for whitelist checks. */
+  archivedSeqs?: SessionSeq[] | undefined
   /** Summary nodes a strong reset replaced. */
   supersedes: SessionSeq[]
 }
@@ -111,6 +119,10 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
   summaryTokens: z.number().int().nonnegative(),
   statusTokens: z.number().int().nonnegative().optional(),
   hints: z.number().int().nonnegative().optional(),
+  archivedToolCount: z.number().int().nonnegative().optional(),
+  archivedRawBytes: z.number().int().nonnegative().optional(),
+  archivedTombBytes: z.number().int().nonnegative().optional(),
+  archivedSeqs: z.array(seqSchema).optional(),
   supersedes: z.array(seqSchema),
 }).strict()
 

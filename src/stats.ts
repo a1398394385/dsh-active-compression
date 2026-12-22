@@ -594,6 +594,9 @@ export function extractSessionAccRows(
       savedCost,
       capexCost,
       netSavedCost,
+      ...(record.data.archivedToolCount === undefined ? {} : { archivedToolCount: record.data.archivedToolCount }),
+      ...(record.data.archivedRawBytes === undefined ? {} : { archivedRawBytes: record.data.archivedRawBytes }),
+      ...(record.data.archivedTombBytes === undefined ? {} : { archivedTombBytes: record.data.archivedTombBytes }),
       supersedesCount: record.data.supersedes.length,
     }
   })

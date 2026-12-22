@@ -18,7 +18,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, liveConfigReader } from './config.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
-import { ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
+import { ACC_ARCHIVE_PROMPT_ADDENDUM, ACC_CONTEXT_BUDGET_PROMPT } from './prompt.ts'
 import { anchorOf, createPricing } from './measure.ts'
 import { AccPricingStore } from './pricing-store.ts'
 import { accCompressProjection } from './projection.ts'
@@ -102,7 +102,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.systemPrompt.section({
     name: 'acc:context-budget',
     order: 8900,
-    text: ({ agent }) => agent !== undefined && isAccEligible(ctx, agent) ? ACC_CONTEXT_BUDGET_PROMPT : '',
+    text: ({ agent }) => {
+      if (agent === undefined || !isAccEligible(ctx, agent)) return ''
+      return readResolved().losslessToolArchive
+        ? `${ACC_CONTEXT_BUDGET_PROMPT}${ACC_ARCHIVE_PROMPT_ADDENDUM}`
+        : ACC_CONTEXT_BUDGET_PROMPT
+    },
   })
   const pricingStore = new AccPricingStore({
     getSource: readResolved,
@@ -127,11 +132,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const agentTools = new AgentToolRegistry()
   for (const tool of accTools) agentTools.register(tool)
   ctx.tools.include(agentTools)
-  const accToolNames = accTools.map(tool => tool.name)
+  const coreToolNames = ['context_status', 'compress_context']
+  const archiveToolNames = ['context_status', 'compress_context', 'read_archived_tool']
 
-  /** 按当前资格把两个 ACC 工具从该 Agent 的工具集里加上或撤下。 */
+  /** 按当前资格与归档开关把 ACC 工具从该 Agent 的工具集里加上或撤下；已有归档的会话保留回取工具防死链。 */
   function syncAgentTools(agent: Agent): void {
-    agentTools.set(agent, isAccEligible(ctx, agent) && !isDisabled(agent.session) ? accToolNames : [])
+    if (!isAccEligible(ctx, agent) || isDisabled(agent.session)) {
+      agentTools.set(agent, [])
+      return
+    }
+    const exposeArchive = readResolved().losslessToolArchive || fold.stateOf(agent.session).archivedSeqs.length > 0
+    agentTools.set(agent, exposeArchive ? archiveToolNames : coreToolNames)
   }
   const syncAllAgentTools = (): void => {
     for (const agent of ctx.agents.list()) syncAgentTools(agent)
@@ -209,6 +220,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const agent = payload.agent
     const session = agent.session
     if (decision.kind !== 'enter' || payload.signal.aborted || !isAccEligible(ctx, agent)) return decision
+    syncAgentTools(agent)
     let state = fold.stateOf(session)
     const runtime = runtimeOf(session)
     if (state.broken) {

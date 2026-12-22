@@ -10,6 +10,7 @@
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { ToolContextUnavailableError, defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { ARCHIVE_READ_DEFAULT_LIMIT, ARCHIVE_READ_MAX_LIMIT, readArchivedTool } from './archive.ts'
 import type { ResolvedConfig } from './config.ts'
 import { AccCompactionError } from './error.ts'
 import { currentRoute } from './measure.ts'
@@ -41,6 +42,11 @@ Call context_status first: its manifest lists this round's compressible blocks a
   Unresolved issues recorded in the summary must be consistent with the remaining actions — never state an open problem and then propose to finish (summary self-consistency).
 
 One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep. A good habit: check context_status and compress after finishing a stage of work, before the context grows large.`
+
+const READ_ARCHIVE_DESCRIPTION
+  = `Read the exact original output of a folded tool result archived in this session's log.
+
+Use ONLY when an <acc-archives> line or archived stub lists a seq id for a non-reproducible historical output you truly need verbatim (command/test logs, build errors, remote/API responses, search aggregations, or pre-edit snapshots no longer on disk). For workspace files that still exist on disk, use your normal file-read tool instead.`
 
 /** 一次工具调用所在的会话事实。 */
 interface ToolScope {
@@ -114,15 +120,35 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
 function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: string[]; summary: string }): string {
   const { session, fold, runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
-  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced)
+  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced, deps.config.losslessToolArchive)
 }
 
 /**
- * 构造 `context_status` 与 `compress_context`。
+ * `read_archived_tool` 的执行体：从当前会话日志按 `seq` 白名单无损切片回取。
+ * @param exec - 工具执行上下文。
  * @param deps - 工具依赖。
- * @returns 两个工具定义。
+ * @param args - 目标事件 seq 与可选分页范围。
+ * @returns 带元信息头部的原始工具输出切片。
  */
-export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefinition] {
+async function runReadArchive(
+  exec: ToolRunContext,
+  deps: AccToolDeps,
+  args: { seq: number; offset?: number; limit?: number },
+): Promise<string> {
+  const session = exec.agent?.session
+  /* v8 ignore next -- scoped tools resolve against an agent before the body runs; an agent-less call fails resolution */
+  if (session === undefined) {
+    throw new ToolContextUnavailableError('ACC tools require a calling agent (exec.agent was undefined)')
+  }
+  return readArchivedTool(session, deps.fold.stateOf(session), args.seq, args.offset, args.limit)
+}
+
+/**
+ * 构造 `context_status`、`compress_context` 与可选 `read_archived_tool`。
+ * @param deps - 工具依赖。
+ * @returns 三个工具定义。
+ */
+export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefinition, ToolDefinition] {
   const status = defineTool({
     name: 'context_status',
     description: STATUS_DESCRIPTION,
@@ -155,5 +181,29 @@ export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefiniti
     },
     execute: (args, exec) => Promise.resolve(runCompress(exec, deps, args)),
   })
-  return [status, compress]
+  const readArchive = defineTool({
+    name: 'read_archived_tool',
+    description: READ_ARCHIVE_DESCRIPTION,
+    parameters: {
+      seq: {
+        type: 'integer',
+        required: true,
+        description: 'Original tool/result event seq listed in <acc-archives> or an archived stub.',
+      },
+      offset: {
+        type: 'integer',
+        description: 'Optional starting character offset (default 0).',
+      },
+      limit: {
+        type: 'integer',
+        description: `Optional max characters to return (default ${ARCHIVE_READ_DEFAULT_LIMIT}, max ${ARCHIVE_READ_MAX_LIMIT}).`,
+      },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    execute: (args, exec) => runReadArchive(exec, deps, args),
+  })
+  return [status, compress, readArchive]
 }

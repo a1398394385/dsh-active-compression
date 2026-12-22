@@ -555,7 +555,7 @@ describe('active-compression client settings & stats section', () => {
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
-    expect(fields).toHaveLength(19)
+    expect(fields).toHaveLength(20)
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('sessionPanelSection')
     expect(fields[1]?.getAttribute('data-acc-field')).toBe('pricingRegion')
     expect(fields[2]?.getAttribute('data-acc-field')).toBe('thinkingMode')

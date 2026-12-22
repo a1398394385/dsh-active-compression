@@ -116,7 +116,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(28)
+    expect(Object.keys(dict)).toHaveLength(29)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -137,6 +137,7 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: undefined,
       summaryBudgetMaxUnit: 'percent',
+      losslessToolArchive: false,
       manifestRenderBudget: undefined,
       summaryDivisor: ACC_DEFAULT_PARAMS.summaryDivisor,
       tailTurns: undefined,

@@ -73,6 +73,8 @@ export interface AccFoldState {
   broken: boolean
   /** ACC 自己工具的 callId（来自 tool/call 事件）：它们不进清单，成功压缩时清走。 */
   accCallIds: string[]
+  /** 本会话已归档、允许 `read_archived_tool` 回取的原始 `tool/result` 事件 seq 白名单。 */
+  archivedSeqs: SessionSeq[]
 }
 
 const nodeSchema = z.object({
@@ -95,6 +97,7 @@ const foldStateSchema = z.object({
   expect: z.number(),
   broken: z.boolean(),
   accCallIds: z.array(z.string()),
+  archivedSeqs: z.array(z.number().int().nonnegative().transform(SessionSeq)),
 }).strict()
 
 /** 不产生可压缩块的 user 消息来源：ACC 摘要、ACC 提示与原生压缩的检查点。 */
@@ -197,9 +200,9 @@ function foldNode(state: AccFoldState, event: SurfaceEvent, op: SurfaceOp, stub:
  */
 export const accFoldProjectionDefinition = {
   key: 'activeCompression',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: foldStateSchema,
-  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [] }),
+  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [] }),
   apply: (state, event) => {
     if (event.type === 'turn/start') {
       return state.turn === event.data.turn ? state : { ...state, turn: event.data.turn }
@@ -219,7 +222,11 @@ export const accFoldProjectionDefinition = {
       const parsed = accCompressDataSchema.safeParse(record.data)
       if (!parsed.success) return { ...state, expect: 0, broken: true }
       const data = parsed.data
-      return { ...state, expect: 1 + data.voidedRanges.length + data.stubbedResults.length }
+      const incoming = data.archivedSeqs ?? []
+      const archivedSeqs = incoming.length === 0
+        ? state.archivedSeqs
+        : [...new Set([...state.archivedSeqs, ...incoming])]
+      return { ...state, expect: 1 + data.voidedRanges.length + data.stubbedResults.length, archivedSeqs }
     }
     const summary = event.type === 'user/message' && event.data.source.kind === 'acc-summary'
     const voided = event.type === 'developer/message' && event.data.message.source.kind === 'acc-void'
