@@ -309,7 +309,7 @@ export function planWrites(
   if (hostSeq !== null) voided.delete(hostSeq)
   const spans = removedSpans(fold.nodes, voided, hostSeq)
   const tokens = compressedBlocks.reduce((sum, block) => sum + block.tokens, 0)
-  // 可选无损归档：stub 位直接升级为带 seq 墓碑，removed 位不锁死 tool-call 而是在摘要末尾追加紧凑索引。
+  // 可选无损归档：stub 位直接升级为带 seq 墓碑，removed 位不锁死 tool-call 而是在摘要末尾追加非 read 工具的紧凑索引。
   const stubTextBySeq = new Map<SessionSeq, string>()
   const removedArchives: AccArchiveEntry[] = []
   const archivedSeqs: SessionSeq[] = []
@@ -348,7 +348,8 @@ export function planWrites(
         const stubText = formatArchiveStub(archiveEntry)
         stubTextBySeq.set(archiveEntry.seq, stubText)
         archivedTombBytes += Buffer.byteLength(stubText, 'utf8')
-      } else {
+      } else if (archiveEntry.toolName !== 'read') {
+        // read 产物仍保留在 archivedEntries/archivedSeqs 供按需检索，但不占摘要里的 <acc-archives> 目录预算。
         removedArchives.push(archiveEntry)
         archivedTombBytes += Buffer.byteLength(formatArchiveIndexLine(archiveEntry), 'utf8')
       }

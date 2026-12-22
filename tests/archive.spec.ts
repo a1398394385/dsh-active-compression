@@ -5,6 +5,7 @@ import {
   ARCHIVE_MIN_CHARS,
   extractArchiveBrief,
   extractArchiveIntent,
+  formatArchiveIndexLine,
   formatArchiveStub,
   recallArchivedTool,
   tokenizeForSearch,
@@ -48,6 +49,50 @@ describe('lossless tool archive & recall', () => {
       expect.arrayContaining(['auth.spec.ts', 'auth', 'spec', 'ts', 'econnrefused']),
     )
     expect(tokenizeForSearch('数据库连接超时')).toEqual(['数据', '据库', '库连', '连接', '接超', '超时'])
+  })
+
+  it('excludes read results from <acc-archives> while keeping them recallable', async () => {
+    const session = createSession('archive-exclude-read')
+    writeSystem(session)
+    const fileOut = bigOutput('1: export const answer = 42\n', '2: // unique-read-marker-77\n')
+    const bashOut = bigOutput('build ok\n', 'Warning: chunk size 600kb\n')
+    const seqs = writeTurn(session, 1, {
+      tools: [
+        ['read', fileOut, '{"path":"src/answer.ts"}'],
+        ['bash', bashOut, '{"command":"pnpm build"}'],
+      ],
+    })
+    writeTurn(session, 2, { prompt: 'next', text: 'ok' })
+    const fold = foldOf(session)
+    const view = viewOf(session)
+    const targets = new Set(seqs.results.map(seq => blockId(seq, 'tool')))
+    const plan = planWrites(view, fold, view.blocks, targets, 'normal', false, 'summary body', { turn: fold.turn, step: fold.step }, 4_000, pricing, 'independent', true)
+
+    expect(plan.data.archivedToolCount).toBe(2)
+    expect(plan.data.archivedSeqs).toEqual([seqs.results[0], seqs.results[1]])
+
+    commit(session, plan)
+    const summary = session.deriveMessages().find(message => message.source.kind === 'acc-summary')
+    const summaryText = summary?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+    expect(summaryText).toContain('<acc-archives>')
+    expect(summaryText).not.toContain(`seq=${seqs.results[0]} read`)
+    expect(summaryText).toContain(`seq=${seqs.results[1]} bash`)
+    expect(plan.data.archivedTombBytes).toBe(
+      Buffer.byteLength(
+        formatArchiveIndexLine({
+          seq: seqs.results[1]!,
+          toolName: 'bash',
+          intent: 'pnpm build',
+          rawBytes: Buffer.byteLength(bashOut, 'utf8'),
+          brief: extractArchiveBrief(bashOut),
+        }),
+        'utf8',
+      ),
+    )
+
+    const afterFold = foldOf(session)
+    const recalled = await recallArchivedTool(session, afterFold, { queries: ['unique-read-marker-77'] })
+    expect(recalled).toContain(`seq=${seqs.results[0]}`)
   })
 
   it('keeps default behavior unchanged when archive is disabled', () => {
