@@ -368,14 +368,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.metaCache {
-  margin-left: auto;
-}
-
-.metaCacheGood {
-  color: var(--acc-positive);
-}
-
 .metaPositive {
   color: var(--acc-positive);
   font-weight: 500;

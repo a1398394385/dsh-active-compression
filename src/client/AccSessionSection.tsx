@@ -161,11 +161,6 @@ function HistoryEntry({
             {t('panelMetaNetCost', { cost: formatSignedCost(row.netSavedCost, currency, usdExchangeRate) })}
           </span>
         )}
-        {row.prefixRetention !== null && (
-          <span className={`${css.metaCache} ${row.prefixRetention >= 0.9 ? css.metaCacheGood : ''}`}>
-            {t('panelMetaCache', { percent: `${(row.prefixRetention * 100).toFixed(1)}%` })}
-          </span>
-        )}
       </div>
     </div>
   )
