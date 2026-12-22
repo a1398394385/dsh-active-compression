@@ -12,7 +12,7 @@
 import { z } from 'zod'
 import { SessionSeq, isSurfaceEvent, type SurfaceEvent, type SurfaceOp } from '@deepseek-ai/dsh-session'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
-import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema } from './projection.ts'
+import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema, type AccArchiveMeta } from './projection.ts'
 import { ACC_TOOL_NAMES } from './blocks.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -73,8 +73,10 @@ export interface AccFoldState {
   broken: boolean
   /** ACC 自己工具的 callId（来自 tool/call 事件）：它们不进清单，成功压缩时清走。 */
   accCallIds: string[]
-  /** 本会话已归档、允许 `read_archived_tool` 回取的原始 `tool/result` 事件 seq 白名单。 */
+  /** 本会话已归档、允许 `recall_archived_tool` 回取的原始 `tool/result` 事件 seq 白名单。 */
   archivedSeqs: SessionSeq[]
+  /** 已归档工具结果的轻量索引元数据（供目录与 BM25 元信息加权）。 */
+  archivedEntries: AccArchiveMeta[]
 }
 
 const nodeSchema = z.object({
@@ -98,6 +100,13 @@ const foldStateSchema = z.object({
   broken: z.boolean(),
   accCallIds: z.array(z.string()),
   archivedSeqs: z.array(z.number().int().nonnegative().transform(SessionSeq)),
+  archivedEntries: z.array(z.object({
+    seq: z.number().int().nonnegative().transform(SessionSeq),
+    tool: z.string(),
+    intent: z.string().optional(),
+    rawBytes: z.number().int().nonnegative(),
+    brief: z.string().optional(),
+  }).strict()),
 }).strict()
 
 /** 不产生可压缩块的 user 消息来源：ACC 摘要、ACC 提示与原生压缩的检查点。 */
@@ -200,9 +209,9 @@ function foldNode(state: AccFoldState, event: SurfaceEvent, op: SurfaceOp, stub:
  */
 export const accFoldProjectionDefinition = {
   key: 'activeCompression',
-  stateVersion: 4,
+  stateVersion: 5,
   stateSchema: foldStateSchema,
-  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [] }),
+  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [], archivedEntries: [] }),
   apply: (state, event) => {
     if (event.type === 'turn/start') {
       return state.turn === event.data.turn ? state : { ...state, turn: event.data.turn }
@@ -226,7 +235,14 @@ export const accFoldProjectionDefinition = {
       const archivedSeqs = incoming.length === 0
         ? state.archivedSeqs
         : [...new Set([...state.archivedSeqs, ...incoming])]
-      return { ...state, expect: 1 + data.voidedRanges.length + data.stubbedResults.length, archivedSeqs }
+      const incomingEntries = data.archivedEntries ?? []
+      const archivedEntries = incomingEntries.length === 0
+        ? state.archivedEntries
+        : [
+          ...state.archivedEntries,
+          ...incomingEntries.filter(entry => !state.archivedEntries.some(prev => prev.seq === entry.seq)),
+        ]
+      return { ...state, expect: 1 + data.voidedRanges.length + data.stubbedResults.length, archivedSeqs, archivedEntries }
     }
     const summary = event.type === 'user/message' && event.data.source.kind === 'acc-summary'
     const voided = event.type === 'developer/message' && event.data.message.source.kind === 'acc-void'

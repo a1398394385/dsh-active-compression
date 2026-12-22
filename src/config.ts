@@ -53,7 +53,7 @@ export interface Config {
   minCompress?: number
   /** Unit of minCompress. */
   minCompressUnit?: TokenUnit
-  /** 是否在压缩折叠大段工具结果（≥512 字符）时写入无损回取索引/墓碑，并开放 `read_archived_tool`；默认关闭。 */
+  /** 是否在压缩折叠大段工具结果（≥512 字符）时写入无损回取索引/墓碑，并开放 `recall_archived_tool`；默认关闭。 */
   losslessToolArchive?: boolean
   /** Hard ceiling of the summary budget. */
   summaryBudgetMax?: number

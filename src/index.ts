@@ -133,7 +133,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   for (const tool of accTools) agentTools.register(tool)
   ctx.tools.include(agentTools)
   const coreToolNames = ['context_status', 'compress_context']
-  const archiveToolNames = ['context_status', 'compress_context', 'read_archived_tool']
+  const archiveToolNames = ['context_status', 'compress_context', 'recall_archived_tool']
 
   /** 按当前资格与归档开关把 ACC 工具从该 Agent 的工具集里加上或撤下；已有归档的会话保留回取工具防死链。 */
   function syncAgentTools(agent: Agent): void {

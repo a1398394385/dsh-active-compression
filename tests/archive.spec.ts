@@ -4,8 +4,10 @@ import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import {
   ARCHIVE_MIN_CHARS,
   extractArchiveBrief,
+  extractArchiveIntent,
   formatArchiveStub,
-  readArchivedTool,
+  recallArchivedTool,
+  tokenizeForSearch,
 } from '../src/archive.ts'
 import { pricing } from '../src/measure.ts'
 import { ACC_COMPRESS_RECORD_TYPE } from '../src/projection.ts'
@@ -26,13 +28,26 @@ function bigOutput(label: string, extraLines = ''): string {
   return `${head}${extraLines}${pad}`
 }
 
-describe('lossless tool archive', () => {
-  it('extractArchiveBrief prioritizes error lines and truncates long text', () => {
+describe('lossless tool archive & recall', () => {
+  it('extracts archive briefs and call intents deterministically', () => {
     expect(extractArchiveBrief('step 1 ok\nError: ENOENT missing file\nstep 3')).toContain('Error: ENOENT missing file')
     expect(extractArchiveBrief('   first useful line   \nsecond line')).toBe('first useful line')
     const long = 'a'.repeat(120)
     expect([...extractArchiveBrief(long)].length).toBe(80)
     expect(extractArchiveBrief(long).endsWith('…')).toBe(true)
+
+    expect(extractArchiveIntent('{"description":"跑鉴权单测","command":"pnpm test"}')).toBe('跑鉴权单测')
+    expect(extractArchiveIntent('{"command":"pnpm -F auth test"}')).toBe('pnpm -F auth test')
+    expect(extractArchiveIntent('{"url":"https://api.example.com/v1/users"}')).toBe('https://api.example.com/v1/users')
+    expect(extractArchiveIntent('{}')).toBe('')
+    expect(extractArchiveIntent('raw non-json arg')).toBe('raw non-json arg')
+  })
+
+  it('tokenizes ASCII identifiers, dotted/underscored subwords, and CJK 2-grams', () => {
+    expect(tokenizeForSearch('Auth.spec.ts ECONNREFUSED')).toEqual(
+      expect.arrayContaining(['auth.spec.ts', 'auth', 'spec', 'ts', 'econnrefused']),
+    )
+    expect(tokenizeForSearch('数据库连接超时')).toEqual(['数据', '据库', '库连', '连接', '接超', '超时'])
   })
 
   it('keeps default behavior unchanged when archive is disabled', () => {
@@ -48,19 +63,28 @@ describe('lossless tool archive', () => {
     const plan = planWrites(view, fold, view.blocks, new Set([target]), 'normal', false, 'sum', { turn: fold.turn, step: fold.step }, 2_000, pricing, 'independent', false)
     expect(plan.data.archivedToolCount).toBeUndefined()
     expect(plan.data.archivedSeqs).toBeUndefined()
+    expect(plan.data.archivedEntries).toBeUndefined()
     const summaryEvent = plan.inputs[0]
     expect(JSON.stringify(summaryEvent)).not.toContain('<acc-archives>')
     const stubEvent = plan.inputs.find(input => input[0] === 'tool/result')
     expect(JSON.stringify(stubEvent)).toContain(STUB_RESULT_TEXT)
   })
 
-  it('indexes removed large tool results in <acc-archives> and skips small results', async () => {
-    const session = createSession('archive-removed')
+  it('indexes call intent and supports list, BM25 multi-query search, in-doc locate, and paged read', async () => {
+    const session = createSession('archive-recall')
     writeSystem(session)
-    const large = bigOutput('pnpm test output', 'FAILED tests/demo.spec.ts\n')
+    const authLog = bigOutput(
+      'auth test log',
+      'Error: ECONNREFUSED 127.0.0.1:5432 数据库连接超时\nFAILED tests/auth.spec.ts\n',
+    )
+    const buildLog = bigOutput(
+      'vite build log',
+      'bundle completed with warning: chunk size exceeds 500kb\n',
+    )
     const seqs = writeTurn(session, 1, {
       tools: [
-        ['bash', large, '{"command":"pnpm test"}'],
+        ['bash', authLog, '{"command":"pnpm test:auth"}'],
+        ['bash', buildLog, '{"description":"打包前端产物","command":"pnpm build"}'],
         ['bash', 'short ok'],
       ],
     })
@@ -68,44 +92,73 @@ describe('lossless tool archive', () => {
     const fold = foldOf(session)
     const view = viewOf(session)
     const targets = new Set(seqs.results.map(seq => blockId(seq, 'tool')))
-    const plan = planWrites(view, fold, view.blocks, targets, 'normal', false, 'summary body', { turn: fold.turn, step: fold.step }, 3_000, pricing, 'independent', true)
+    const plan = planWrites(view, fold, view.blocks, targets, 'normal', false, 'summary body', { turn: fold.turn, step: fold.step }, 4_000, pricing, 'independent', true)
 
     // 整组结果被压时 calling assistant 照常移除，不为墓碑锁死载体。
     expect(plan.data.stubbedResults).toEqual([])
-    expect(plan.data.archivedToolCount).toBe(1)
-    expect(plan.data.archivedSeqs).toEqual([seqs.results[0]])
-    expect(plan.data.archivedRawBytes).toBe(Buffer.byteLength(large, 'utf8'))
-    expect((plan.data.archivedTombBytes ?? 0)).toBeGreaterThan(0)
+    expect(plan.data.archivedToolCount).toBe(2)
+    expect(plan.data.archivedSeqs).toEqual([seqs.results[0], seqs.results[1]])
+    expect(plan.data.archivedEntries?.map(e => e.intent)).toEqual(['pnpm test:auth', '打包前端产物'])
 
     commit(session, plan)
     const summary = session.deriveMessages().find(message => message.source.kind === 'acc-summary')
     const summaryText = summary?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
     expect(summaryText).toContain('<acc-archives>')
     expect(summaryText).toContain(`seq=${seqs.results[0]} bash`)
-    expect(summaryText).toContain('FAILED tests/demo.spec.ts')
+    expect(summaryText).toContain('[pnpm test:auth]')
+    expect(summaryText).toContain('[打包前端产物]')
 
-    // 投影白名单随重放更新，且 read_archived_tool 支持分页无损回取。
     const afterFold = foldOf(session)
-    expect(afterFold.archivedSeqs).toEqual([seqs.results[0]])
-    const first = await readArchivedTool(session, afterFold, seqs.results[0]!, 0, 40)
-    expect(first).toContain('truncated; call read_archived_tool')
-    expect(first).toContain('pnpm test output')
-    const full = await readArchivedTool(session, afterFold, seqs.results[0]!, 0, 4_000)
-    expect(full).toContain(large)
+    expect(afterFold.archivedSeqs).toEqual([seqs.results[0], seqs.results[1]])
+
+    // 1) {} 列目录（最新在前，包含调用意图）。
+    const listed = await recallArchivedTool(session, afterFold, {})
+    expect(listed).toContain('2 total, newest first')
+    expect(listed).toContain('[pnpm test:auth]')
+    expect(listed).toContain('[打包前端产物]')
+    expect(listed.indexOf(`seq=${seqs.results[1]}`)).toBeLessThan(listed.indexOf(`seq=${seqs.results[0]}`))
+
+    // 2) { queries } 扩词 + 中文 2-gram + 元信息加权 BM25 检索。
+    const searched = await recallArchivedTool(session, afterFold, {
+      queries: ['connection refused', 'ECONNREFUSED', '连接超时'],
+    })
+    expect(searched).toContain(`seq=${seqs.results[0]}`)
+    expect(searched).toContain('@offset=')
+    expect(searched).not.toContain(`seq=${seqs.results[1]}`)
+
+    const byIntent = await recallArchivedTool(session, afterFold, { queries: ['前端产物'] })
+    expect(byIntent).toContain(`seq=${seqs.results[1]}`)
+
+    // 3) { seq, queries } 单归档内定位。
+    const located = await recallArchivedTool(session, afterFold, { seq: seqs.results[0]!, queries: ['5432'] })
+    expect(located).toContain('@offset=')
+    expect(located).toContain('5432')
+
+    // 4) { seq, offset, limit } 分页无损精读。
+    const first = await recallArchivedTool(session, afterFold, { seq: seqs.results[0]!, offset: 0, limit: 40 })
+    expect(first).toContain('truncated; call recall_archived_tool')
+    expect(first).toContain('auth test log')
+    const full = await recallArchivedTool(session, afterFold, { seq: seqs.results[0]!, offset: 0, limit: 4_000 })
+    expect(full).toContain(authLog)
 
     // 非白名单 seq 拒绝访问。
-    await expect(readArchivedTool(session, afterFold, seqs.results[1]!, 0, 100)).rejects.toMatchObject({
+    await expect(recallArchivedTool(session, afterFold, { seq: seqs.results[2]! })).rejects.toMatchObject({
       code: 'ACC_ARCHIVE_NOT_FOUND',
     })
+
+    // 兼容旧记录：只有 archivedSeqs 没有 archivedEntries 也能正常列目录与检索。
+    const legacyFold = { ...afterFold, archivedEntries: [] }
+    const legacyList = await recallArchivedTool(session, legacyFold, {})
+    expect(legacyList).toContain(`seq=${seqs.results[0]}`)
   })
 
-  it('upgrades stubbed large tool results into archived tombstones with seq pointers', async () => {
+  it('upgrades stubbed large tool results into archived tombstones with seq and intent', async () => {
     const session = createSession('archive-stub')
     writeSystem(session)
     const large = bigOutput('api response', 'Error: rate limit 429\n')
     const seqs = writeTurn(session, 1, {
       tools: [
-        ['fetch', large],
+        ['fetch', large, '{"url":"https://api.example.com/jobs"}'],
         ['read', 'kept small'],
       ],
     })
@@ -124,6 +177,7 @@ describe('lossless tool archive', () => {
     const expectedStub = formatArchiveStub({
       seq: seqs.results[0]!,
       toolName: 'fetch',
+      intent: 'https://api.example.com/jobs',
       rawBytes: Buffer.byteLength(large, 'utf8'),
       brief: 'Error: rate limit 429',
     })
@@ -139,31 +193,36 @@ describe('lossless tool archive', () => {
     expect(rows[0]?.archivedTombBytes).toBe(Buffer.byteLength(expectedStub, 'utf8'))
   })
 
-  it('exposes read_archived_tool and prompt addendum only when enabled', async () => {
+  it('exposes recall_archived_tool and prompt addendum only when enabled', async () => {
     const off = await mountAcc([], { config: { losslessToolArchive: false } })
     const offAgent = await off.agent('arch-off-agent')
     const offTools = off.ctx.tools.getAll(offAgent).map(tool => tool.name)
     expect(offTools).toContain('context_status')
     expect(offTools).toContain('compress_context')
-    expect(offTools).not.toContain('read_archived_tool')
+    expect(offTools).not.toContain('recall_archived_tool')
     const offPrompt = await off.ctx.systemPrompt.assemble({ agent: offAgent, scope: offAgent })
     expect(offPrompt.sections.find(section => section.name === 'acc:context-budget')?.text).toBe(ACC_CONTEXT_BUDGET_PROMPT)
 
     const on = await mountAcc([], { config: { losslessToolArchive: true } })
     const onAgent = await on.agent('arch-on-agent')
     const onTools = on.ctx.tools.getAll(onAgent).map(tool => tool.name)
-    expect(onTools).toContain('read_archived_tool')
+    expect(onTools).toContain('recall_archived_tool')
     const onPrompt = await on.ctx.systemPrompt.assemble({ agent: onAgent, scope: onAgent })
     expect(onPrompt.sections.find(section => section.name === 'acc:context-budget')?.text).toBe(
       `${ACC_CONTEXT_BUDGET_PROMPT}${ACC_ARCHIVE_PROMPT_ADDENDUM}`,
     )
   })
 
-  it('deduplicates archivedSeqs across fold projection replay and tolerates older records', () => {
-    expect(accFoldProjectionDefinition.stateVersion).toBe(4)
+  it('bumps fold projection stateVersion to 5 and validates archivedEntries schema', () => {
+    expect(accFoldProjectionDefinition.stateVersion).toBe(5)
     const init = accFoldProjectionDefinition.init()
     expect(init.archivedSeqs).toEqual([])
+    expect(init.archivedEntries).toEqual([])
     const s = SessionSeq(12)
-    expect(accFoldProjectionDefinition.stateSchema.parse({ ...init, archivedSeqs: [s] }).archivedSeqs).toEqual([s])
+    expect(accFoldProjectionDefinition.stateSchema.parse({
+      ...init,
+      archivedSeqs: [s],
+      archivedEntries: [{ seq: s, tool: 'bash', intent: 'pnpm test', rawBytes: 1024, brief: 'FAIL' }],
+    }).archivedEntries).toEqual([{ seq: s, tool: 'bash', intent: 'pnpm test', rawBytes: 1024, brief: 'FAIL' }])
   })
 })

@@ -43,6 +43,20 @@ export interface AccRewrite {
   dropText: boolean
 }
 
+/** One archived tool result metadata entry persisted with a compression record. */
+export interface AccArchiveMeta {
+  /** Original `tool/result` event seq. */
+  seq: SessionSeq
+  /** Tool name from the calling assistant `tool-call`. */
+  tool: string
+  /** Compact call intent (description/command/url/pattern/path). */
+  intent?: string | undefined
+  /** Original UTF-8 byte length of the plain tool text. */
+  rawBytes: number
+  /** Compact one-line summary of the output. */
+  brief?: string | undefined
+}
+
 /** One durable compression decision. */
 export interface AccCompressData {
   /** The surface node the summary replaces; `null` when the summary was appended. */
@@ -89,6 +103,8 @@ export interface AccCompressData {
   archivedTombBytes?: number | undefined
   /** Original `tool/result` event seqs archived by this compression for whitelist checks. */
   archivedSeqs?: SessionSeq[] | undefined
+  /** Lightweight metadata for archived tool results (tool, call intent, size, brief). */
+  archivedEntries?: AccArchiveMeta[] | undefined
   /** Summary nodes a strong reset replaced. */
   supersedes: SessionSeq[]
 }
@@ -126,6 +142,13 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
   archivedRawBytes: z.number().int().nonnegative().optional(),
   archivedTombBytes: z.number().int().nonnegative().optional(),
   archivedSeqs: z.array(seqSchema).optional(),
+  archivedEntries: z.array(z.object({
+    seq: seqSchema,
+    tool: z.string(),
+    intent: z.string().optional(),
+    rawBytes: z.number().int().nonnegative(),
+    brief: z.string().optional(),
+  }).strict()).optional(),
   supersedes: z.array(seqSchema),
 }).strict()
 

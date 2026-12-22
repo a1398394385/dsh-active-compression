@@ -31,7 +31,8 @@ Respect the target and summary-budget limits. Do not discard required state just
 export const ACC_ARCHIVE_PROMPT_ADDENDUM = `
 
 Lossless tool archive (enabled):
-- Large folded tool outputs (≥512 chars) are indexed under <acc-archives> in the summary or in archived stubs with their seq id.
-- Use read_archived_tool(seq, offset, limit) ONLY for non-reproducible historical outputs you truly need verbatim: command/test logs, build errors, remote/API responses, search aggregations, or pre-edit snapshots no longer on disk.
-- Do NOT call read_archived_tool for workspace files that still exist on disk — use your normal file-read tool to see their current contents.
+- Large folded tool outputs (≥512 chars) are indexed under <acc-archives> in the summary or in archived stubs with their seq id and call intent.
+- Use recall_archived_tool ONLY for non-reproducible historical outputs you truly need verbatim: command/test logs, build errors, remote/API responses, search aggregations, or pre-edit snapshots no longer on disk.
+  - {} lists recent archived entries; { queries: [...] } searches all archives (expand synonyms, error codes, and bilingual keywords); { seq, queries: [...] } locates @offset snippets in one archive; { seq, offset, limit } reads verbatim.
+- Do NOT call recall_archived_tool for workspace files that still exist on disk — use your normal file-read tool to see their current contents.
 - When a strong compression replaces earlier summaries, keep any still-relevant seq pointers in the new summary text.`

@@ -18,6 +18,7 @@ import { SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
 import {
   ARCHIVE_MIN_CHARS,
   extractArchiveBrief,
+  extractArchiveIntent,
   formatArchiveIndexLine,
   formatArchiveStub,
   renderArchiveSection,
@@ -25,7 +26,7 @@ import {
   type AccArchiveEntry,
 } from './archive.ts'
 import { ACC_TOOL_NAMES, type AccBlock, type AccEntry, type AccPricing, type AccView } from './blocks.ts'
-import type { AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
+import type { AccArchiveMeta, AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
 import type { AccFoldState, AccNode, ToolResultRest } from './rebuild.ts'
 
 /** 一次压缩要提交的全部内容。 */
@@ -172,12 +173,14 @@ export function planWrites(
     }
   }
   const resultsByCall = new Map<string, AccEntry>()
-  const callNames = new Map<string, string>()
+  const callMeta = new Map<string, { name: string; intent: string }>()
   for (const entry of view.entries) {
     if (entry.message.role === 'tool') resultsByCall.set(entry.message.toolCallId, entry)
     if (entry.message.role === 'assistant') {
       for (const block of entry.message.content) {
-        if (block.type === 'tool-call') callNames.set(block.id, block.name)
+        if (block.type === 'tool-call') {
+          callMeta.set(block.id, { name: block.name, intent: extractArchiveIntent(block.arguments) })
+        }
       }
     }
   }
@@ -310,6 +313,7 @@ export function planWrites(
   const stubTextBySeq = new Map<SessionSeq, string>()
   const removedArchives: AccArchiveEntry[] = []
   const archivedSeqs: SessionSeq[] = []
+  const archivedEntries: AccArchiveMeta[] = []
   let archivedRawBytes = 0
   let archivedTombBytes = 0
   if (archiveEnabled) {
@@ -323,13 +327,22 @@ export function planWrites(
       const plain = toolResultPlainText(entry.message)
       if (plain.length < ARCHIVE_MIN_CHARS) continue
       const rawBytes = Buffer.byteLength(plain, 'utf8')
+      const call = callMeta.get(entry.message.toolCallId)
       const archiveEntry: AccArchiveEntry = {
         seq: entry.node.seq,
-        toolName: callNames.get(entry.message.toolCallId) ?? 'tool',
+        toolName: call?.name ?? 'tool',
+        intent: call?.intent ?? '',
         rawBytes,
         brief: extractArchiveBrief(plain),
       }
       archivedSeqs.push(archiveEntry.seq)
+      archivedEntries.push({
+        seq: archiveEntry.seq,
+        tool: archiveEntry.toolName,
+        ...(archiveEntry.intent === '' ? {} : { intent: archiveEntry.intent }),
+        rawBytes: archiveEntry.rawBytes,
+        ...(archiveEntry.brief === '' ? {} : { brief: archiveEntry.brief }),
+      })
       archivedRawBytes += rawBytes
       if (isStub) {
         const stubText = formatArchiveStub(archiveEntry)
@@ -382,6 +395,7 @@ export function planWrites(
       archivedRawBytes,
       archivedTombBytes,
       archivedSeqs,
+      archivedEntries,
     }),
     supersedes,
   }
