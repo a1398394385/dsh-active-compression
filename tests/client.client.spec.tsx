@@ -650,7 +650,7 @@ describe('active-compression client settings & stats section', () => {
     const badgeEntry = ctx.slots.entries('conversation.session.panel.section.actions')[0]!
     expect((sectionEntry.options as { id?: string; order?: number }).id).toBe('active-compression')
     expect((sectionEntry.options as { id?: string; order?: number }).order).toBe(50)
-    expect(resolveSlotLabel((sectionEntry.options as { label?: string | (() => string) }).label)).toBe('Context compaction')
+    expect(resolveSlotLabel((sectionEntry.options as { label?: string | (() => string) }).label)).toBe('Active context compression')
 
     const panelInjected = (sectionEntry.inject as () => AccSessionPanelInjected)()
     const badgeInjected = (badgeEntry.inject as () => AccSessionPanelInjected)()
@@ -723,7 +723,7 @@ describe('active-compression client settings & stats section', () => {
       expect(s1Render.container.querySelector('[data-acc-session-panel]')).toBeTruthy()
     })
     expect(s1Render.container.querySelector('[data-acc-panel-badge]')?.textContent).toContain('1')
-    expect(s1Render.container.textContent).toContain('64.0k / 100k · 64%')
+    expect(s1Render.container.textContent).not.toContain('64.0k / 100k · 64%')
     expect(s1Render.container.textContent).toContain('Tokens saved')
     expect(s1Render.container.textContent).toContain('Est. cost saved')
     expect(s1Render.container.textContent).toContain('960')

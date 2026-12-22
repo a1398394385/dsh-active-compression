@@ -1,5 +1,5 @@
 /**
- * 右侧会话面板的 ACC 压缩统计分栏与标题栏总数角标。
+ * 右上角会话面板的 ACC 压缩统计分栏与标题栏总数角标。
  * 注册在 `conversation.session.panel.section` 与 `conversation.session.panel.section.actions`。
  * @module dsh-active-compression/client/AccSessionSection
  */
@@ -9,7 +9,6 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ContextPressureProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { AccCompressionStatRow } from '../types.ts'
 import {
   formatPanelBytes,
@@ -17,7 +16,6 @@ import {
   formatPanelTokens,
   hasMeasuredDrop,
   measuredAfterTokens,
-  readContextPressure,
   reductionPercent,
   rowsForSession,
   summarizePanelRows,
@@ -71,14 +69,6 @@ function usePanelSubscription(feed: AccPanelFeed, configStore: SnapshotStore<Acc
   }, [feed, configStore])
 
   return { state, enabled }
-}
-
-function readPressureSafe(useProjection: AccSessionSectionProps['useProjection']): ContextPressureProjection | undefined {
-  try {
-    return useProjection('contextPressure') as ContextPressureProjection | undefined
-  } catch {
-    return undefined
-  }
 }
 
 function RefreshGlyph({ spinning }: { spinning: boolean }) {
@@ -200,14 +190,13 @@ export function AccSessionBadge({ sessionId, feed, configStore, t }: AccSessionB
 }
 
 /**
- * 渲染右侧会话面板中的 ACC 压缩数据分栏。
+ * 渲染右上角会话面板中的 ACC 压缩数据分栏。
  * 本会话尚无压缩记录或开关关闭时返回 `null`，由官方面板自动隐藏标题与分栏。
  * @param props - 标准会话 props 与注入状态。
  * @returns 分栏正文或 `null`。
  */
 export function AccSessionSection({
   sessionId,
-  useProjection,
   feed,
   configStore,
   t,
@@ -239,7 +228,6 @@ export function AccSessionSection({
   }
 
   const summary = summarizePanelRows(sessionRows)
-  const pressure = readContextPressure(readPressureSafe(useProjection))
   const negTokens = summary.netSavedTokens < 0
   const negCost = isNegativeDisplayCost(summary.netSavedCost, state.currency, state.usdExchangeRate)
 
@@ -248,20 +236,6 @@ export function AccSessionSection({
 
   return (
     <div className={css.root} data-acc-session-panel="">
-      {pressure !== null && (
-        <div className={css.pressure}>
-          <div className={css.pressureLine}>
-            <span className={css.pressureLabel}>{t('panelContextLabel')}</span>
-            <span className={css.pressureValue}>
-              {`${formatPanelTokens(pressure.used)} / ${formatPanelTokens(pressure.window)} · ${pressure.percent}%`}
-            </span>
-          </div>
-          <div className={css.meter} aria-hidden="true">
-            <div className={css.meterFill} style={{ width: `${pressure.percent}%` }} />
-          </div>
-        </div>
-      )}
-
       <div className={css.hero}>
         <div className={css.heroMetrics}>
           <div className={css.heroMetric} title={t('panelHeroTokenHint')}>
