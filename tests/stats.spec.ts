@@ -2,9 +2,16 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionSeq, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
+import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
 import { createPricingLookup, parseCloudPricing } from '../src/pricing.ts'
 import { collectAccStats, extractSessionAccRows, summarizeAccRows } from '../src/stats.ts'
+import {
+  BASELINE_SUMMARY_OUTPUT_TOKENS,
+  FALLBACK_BASELINE_RETAIN_TARGET_TOKENS,
+  FALLBACK_BASELINE_THRESHOLD_TOKENS,
+  resolveBaselineSpec,
+} from '../src/stats-baseline.ts'
 
 function headerOf(id: string, agentPreset?: string): SessionHeader {
   return {
@@ -425,5 +432,214 @@ describe('acc stats collection', () => {
     // Re-throws when signal aborts during persistence.open().
     abortState.controller = new AbortController()
     await expect(collectAccStats(ctx, abortState.controller.signal)).rejects.toThrow('non-error-failure')
+  })
+
+  it('caps counterfactual prompt at model contextWindow baseline and reconciles row totals', () => {
+    const header = headerOf('cf-sawtooth')
+    const events: SessionEvent[] = [
+      {
+        type: 'request/context',
+        seq: SessionSeq(1),
+        time: 100,
+        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 100_000 },
+      } as never,
+      // 100K window: default headroom 65,536 leaves 34,464 < 80K; explicit policy in test or ratio=0.8:
+    ]
+    // Use 1_000_000 window -> 80% = 800K threshold, 16% + 15K = 175K retain target.
+    events[0] = {
+      type: 'request/context',
+      seq: SessionSeq(1),
+      time: 100,
+      data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
+    } as never
+    events.push(
+      // Round 1 reaches 450K, ACC #1 drops 350K (450K -> 100K).
+      assistantEvent(10, { input: 2_000, output: 100, cacheRead: 448_000, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(11, 200, { tokensBefore: 450_000, tokensAfter: 100_000 }),
+      assistantEvent(12, { input: 20_000, output: 10, cacheRead: 80_000 }), // p=100K -> cf=450K
+      // Real reaches 500K (grows +400K), so ACC #2 drops 400K (500K -> 100K).
+      assistantEvent(20, { input: 2_000, output: 100, cacheRead: 498_000, tools: [{ id: 'c2', name: 'compress_context' }] }),
+      compressEvent(21, 300, { tokensBefore: 500_000, tokensAfter: 100_000 }),
+      // Right after ACC #2: p=100K, cf=450K+400K=850K >= 800K threshold! Counterfactual resets 850K -> 175K.
+      assistantEvent(22, { input: 20_000, output: 10, cacheRead: 80_000 }), // cf=175K, p=100K => delta=75K (+4K summary)
+      // Later prompt climbs to 300K (+200K); cf rises to 375K (not 1,050K!).
+      assistantEvent(23, { input: 5_000, output: 10, cacheRead: 295_000 }), // delta=75K
+    )
+
+    const table = parseCloudPricing({
+      version: 1,
+      updatedAt: 0,
+      currency: 'RMB',
+      models: [
+        {
+          modelId: 'acc-mock',
+          inputCostPerMillion: 2,
+          outputCostPerMillion: 8,
+          cacheReadCostPerMillion: 0.2,
+          cacheCreationCostPerMillion: 0,
+        },
+      ],
+    })!
+    const rows = extractSessionAccRows(header, events, createPricingLookup(table))
+    expect(rows).toHaveLength(2)
+
+    const summary = summarizeAccRows(rows)
+    // Turn 12: cf=450K, p=100K (delta=350K)
+    // Turn 20: cf=850K? Wait: turn 20 had p=500K before ACC #2 -> cf=450K + 400K = 850K >= 800K,
+    // which ALREADY triggered counterfactual base reset at turn 20!
+    // Check that exact sawtooth bound prevents unbounded 350K+400K=750K explosion:
+    // After reset at turn 20 (cf: 850K -> 175K): turn 20 delta = 175K - 500K = -325K!
+    // Turn 22 (after ACC #2 +400K): cf = 175K + (100K - 500K) + 400K = 175K, p = 100K => delta = +75K
+    // Turn 23 (growth +200K): cf = 375K, p = 300K => delta = +75K
+    // Total counterfactual prompt delta = 350K - 325K + 4K(base summary) + 75K + 75K = 179K tokens
+    // Compare vs naive unbounded: 350K * 4 + 400K * 2 = 2,200K tokens!
+    const rowSumNet = rows.reduce((sum, row) => sum + row.netSavedTokens, 0)
+    expect(summary.totalNetSavedTokens).toBe(rowSumNet)
+    expect(summary.totalNetSavedTokens).toBe(179_000 - 200) // minus two compress_context outputs (100 each)
+    // Base compaction saved cost was credited and attributed cleanly across rows:
+    expect(summary.totalNetSavedCost).toBeCloseTo(rows.reduce((sum, row) => sum + (row.netSavedCost ?? 0), 0), 10)
+    // Counterfactual savedCost includes avoided base compaction (850K*0.2 + 4K*8 + 160K*(2-0.2))/1e6 = 0.49
+    expect(rows[0]!.savedCost).toBeGreaterThan(0.4)
+  })
+
+  it('uses 850K/175K fallback when contextWindow is unknown and keeps real compaction/summary synced', () => {
+    const fallbackSpec = resolveBaselineSpec(undefined, undefined)
+    expect(fallbackSpec.thresholdTokens).toBe(FALLBACK_BASELINE_THRESHOLD_TOKENS)
+    expect(fallbackSpec.retainTargetTokens).toBe(FALLBACK_BASELINE_RETAIN_TARGET_TOKENS)
+
+    const header = headerOf('fallback-and-real-compact')
+    const events: SessionEvent[] = [
+      // Pre-ACC native compaction drops 700K -> 175K (must NOT diverge counterfactual!).
+      assistantEvent(1, { input: 1_000, cacheRead: 699_000 }),
+      {
+        type: 'compaction/summary',
+        seq: SessionSeq(2),
+        time: 120,
+        data: { compactionId: 'c1', shadowedTokenCount: 525_000 },
+      } as never,
+      assistantEvent(3, { input: 5_000, cacheRead: 170_000 }),
+      // Now ACC #1 compresses 500K -> 100K (`drop = 400K`), pushing cf to 500K < 850K.
+      assistantEvent(4, { input: 2_000, output: 50, cacheRead: 498_000, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(5, 200, { tokensBefore: 500_000, tokensAfter: 100_000 }),
+      assistantEvent(6, { input: 10_000, cacheRead: 90_000 }), // p=100K, cf=500K -> delta=400K
+      // Next turn adds 400K: p=500K, cf=900K >= 850K -> triggers fallback reset to 175K!
+      assistantEvent(7, { input: 5_000, cacheRead: 495_000 }), // cf resets to 175K -> delta = 175K - 500K = -325K + 4K
+    ]
+
+    const [row] = extractSessionAccRows(header, events)
+    expect(row?.netSavedTokens).toBe(400_000 - 325_000 + BASELINE_SUMMARY_OUTPUT_TOKENS - 50)
+  })
+
+  it('prices cross-tier context savings without double-counting the rebuild turn and isolates unmeasured rows', () => {
+    const header = headerOf('tiers-and-mixed')
+    const events: SessionEvent[] = [
+      {
+        type: 'request/context',
+        seq: SessionSeq(1),
+        time: 100,
+        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
+      } as never,
+      assistantEvent(2, { input: 1_000, output: 10, cacheRead: 249_000, tools: [{ id: 'c1', name: 'compress_context' }] }), // p=250K
+      compressEvent(3, 200, { tokensBefore: 250_000, tokensAfter: 100_000 }),
+      // Rebuild turn drops prompt to 100K (below 200K tier!), while cf stays 250K (above 200K tier!).
+      assistantEvent(4, { input: 20_000, output: 100, cacheRead: 80_000 }),
+      // Subsequent normal turn at lower 100K tier vs cf at 250K tier.
+      assistantEvent(5, { input: 2_000, output: 500, cacheRead: 98_000 }),
+      // Unmeasured row right at the end (no prompt after it): must remain cost null without polluting row 0.
+      assistantEvent(6, { input: 1_000, output: 20, cacheRead: 99_000, tools: [{ id: 'c2', name: 'compress_context' }] }),
+      compressEvent(7, 300, { tokensBefore: 100_000, tokensAfter: 50_000 }),
+    ]
+
+    const tieredTable = parseCloudPricing({
+      version: 1,
+      updatedAt: 0,
+      currency: 'RMB',
+      models: [
+        {
+          modelId: 'acc-mock',
+          inputCostPerMillion: 2,
+          outputCostPerMillion: 4,
+          cacheReadCostPerMillion: 0.2,
+          cacheCreationCostPerMillion: 0,
+          contextTiers: [
+            {
+              threshold: 200_000,
+              inputCostPerMillion: 4,
+              outputCostPerMillion: 8,
+              cacheReadCostPerMillion: 0.4,
+              cacheCreationCostPerMillion: 0,
+            },
+          ],
+        },
+      ],
+    })!
+
+    const rows = extractSessionAccRows(header, events, createPricingLookup(tieredTable))
+    expect(rows).toHaveLength(2)
+    // Turn 4 (rebuild): cf=250K * 0.4 - 100K * 0.2 = 0.08 + output diff 100*(8-4)/1e6 = 0.0004 (no double-counted input diff)
+    // Turn 5: cf=250K * 0.4 - 100K * 0.2 = 0.08 + input diff 2K*(4-2)/1e6=0.004 + output diff 500*(8-4)/1e6=0.002 = 0.086
+    // Turn 6 (before c2): same cf=250K vs 100K => 0.08 + input 1K*2/1e6=0.002 + output 20*4/1e6=0.00008 = 0.08208
+    expect(rows[0]!.savedCost).toBeCloseTo(0.0804 + 0.086 + 0.08208, 8)
+    expect(rows[1]!.savedCost).toBeNull()
+    expect(rows[1]!.capexCost).toBeNull()
+    expect(rows[1]!.netSavedCost).toBeNull()
+  })
+
+  it('decays earlier cycle weights across counterfactual resets so later compressions carry later cycles', () => {
+    const header = headerOf('multi-cycle')
+    const events: SessionEvent[] = [
+      {
+        type: 'request/context',
+        seq: SessionSeq(1),
+        time: 100,
+        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
+      } as never,
+      // Cycle 0: ACC #1 drops 600K -> 150K (drop=450K), then grows +450K to 600K -> cf=1,050K >= 800K -> Reset #1 to 175K.
+      assistantEvent(10, { input: 600_000, output: 10, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(11, 200, { tokensBefore: 600_000, tokensAfter: 150_000 }),
+      assistantEvent(12, { input: 150_000 }), // cf=600K, delta=450K
+      assistantEvent(13, { input: 600_000, output: 10, tools: [{ id: 'c2', name: 'compress_context' }] }), // cf=1,050K >= 800K -> Reset #1! cf -> 175K, ACC #1 weight decays by 175/1050 = 1/6
+      // Cycle 1: ACC #2 drops 600K -> 150K (drop=450K) -> cf = 175K + (-450K) + 450K = 175K, then grows +700K to 850K
+      compressEvent(14, 300, { tokensBefore: 600_000, tokensAfter: 150_000 }),
+      assistantEvent(15, { input: 150_000 }), // cf=175K, delta=25K; ACC #2 enters with weight 450K vs decayed ACC #1 (75K) -> 6:1 share!
+      assistantEvent(16, { input: 550_000 }), // cf=575K, delta=25K
+    ]
+    const rows = extractSessionAccRows(header, events)
+    expect(rows).toHaveLength(2)
+    // Post-reset turns (25K + 25K = 50K) allocate 6/7 (~42,857) to ACC #2 and only 1/7 (~7,143) to ACC #1.
+    expect(rows[1]!.netSavedTokens).toBeGreaterThan(40_000)
+    expect(rows[0]!.netSavedTokens + rows[1]!.netSavedTokens).toBe(
+      450_000 + (175_000 - 600_000 + BASELINE_SUMMARY_OUTPUT_TOKENS) + 25_000 + 25_000 - 20,
+    )
+  })
+
+  it('reads mounted BasicCompactionEngine policy in collectAccStats', async () => {
+    const ctx = new Context()
+    const engine = Object.assign(Object.create(BasicCompactionEngine.prototype), {
+      config: { thresholdRatio: 0.5, retainRatio: 0.2, retainTokens: undefined, headroomTokens: 0 },
+    })
+    ctx.provide('compaction', engine as never)
+
+    const liveHeader = headerOf('live-policy')
+    const events: SessionEvent[] = [
+      {
+        type: 'request/context',
+        seq: SessionSeq(1),
+        time: 100,
+        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 100_000 },
+      } as never,
+      assistantEvent(2, { input: 40_000, output: 10, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(3, 200, { tokensBefore: 40_000, tokensAfter: 10_000 }),
+      assistantEvent(4, { input: 10_000, output: 10 }), // cf=40K < 50K
+      assistantEvent(5, { input: 25_000, output: 10 }), // growth +15K => cf=55K >= 50K threshold (0.5 * 100K)! resets to ~21.5K
+    ]
+    ctx.provide('sessions', {
+      list: () => [{ id: liveHeader.id, header: liveHeader, snapshotEvents: () => events }],
+    } as never)
+
+    const { rows } = await collectAccStats(ctx)
+    expect(rows).toHaveLength(1)
+    // Turn 4: 40K - 10K = 30K; Turn 5: cf=55K >= 50K resets to 21.5K -> delta = 21.5K - 25K = -3.5K (+4K base summary = +0.5K)
+    expect(rows[0]!.netSavedTokens).toBe(30_000 - 3_500 + BASELINE_SUMMARY_OUTPUT_TOKENS - 10)
   })
 })

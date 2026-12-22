@@ -57,8 +57,7 @@ export interface AccCompressionStatRow {
   /** 单次压缩净释放的估算 token（`Math.max(0, tokensBefore - tokensAfter)`）。 */
   savedTokens: number
   /**
-   * 折叠 token 乘以压缩后同会话请求数：这部分内容若未被折叠，会在每次后续请求里重送。
-   * 压缩后没有请求时为 0。
+   * 按底座自动压缩锯齿波基线修正后的避免重送 token（未超过基线阈值时等于 `savedTokens * requestsAfter`）。
    */
   avoidedTokens: number
   /** 压缩记录之后同会话内发生的 assistant 请求数（含未成功的样本）。 */
@@ -84,11 +83,11 @@ export interface AccCompressionStatRow {
   /** 本次生成的摘要文本估算 token。 */
   summaryTokens: number
   /**
-   * 净避免消耗的 token：按 `(promptDropTokens ?? savedTokens) × 同模型后续有效请求数`
-   * 扣除本次压缩额外输出与独立 `context_status` 轮次消耗（无后续请求时可为负）。
+   * 净避免消耗的 token：基于底座自动压缩锯齿波反事实基线按周期分摊后的免除输入 token，
+   * 扣除本次压缩额外输出与独立 `context_status` 轮次消耗（无后续请求或刚跨过基线重置时可为负）。
    */
   netSavedTokens: number
-  /** 按 `model-price-table` 逐请求计算避免缓存读的毛节省金额（人民币元）；未实测或无定价时为 `null`。 */
+  /** 按 `model-price-table` 逐请求计算的反事实毛节省金额（含免除的底座压缩开销，人民币元）；未实测或无定价时为 `null`。 */
   savedCost: number | null
   /** 压缩额外花费（首轮重建缓存溢价税 + 压缩输出费 + 独立状态调用费，人民币元）；无定价或未实测时为 `null`。 */
   capexCost: number | null
