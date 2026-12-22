@@ -106,3 +106,5 @@ https://github.com/a1398394385/dsh-active-compression
 ## License
 
 MIT
+
+版权与来源归属见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：上游 ACC 作者帅麾（@a1398394385）及保留的贡献者；Fresh 影子设计参考的 CCI（WilliamShi666 / drscrewdriver）仅作归属致谢，不包含其代码或分词资产。

@@ -106,3 +106,5 @@ For the complete 15-paper comparison and phased architecture guide, see [agent-c
 ## License
 
 MIT
+
+Copyright and source attribution are recorded in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md): upstream ACC author 帅麾 (@a1398394385) and retained contributors; CCI (WilliamShi666 / drscrewdriver), which informed the Fresh-shadow design, is credited without bundling its code or tokenizer assets.

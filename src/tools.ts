@@ -13,6 +13,7 @@ import { ToolContextUnavailableError, defineTool, type ToolDefinition, type Tool
 import { ARCHIVE_READ_DEFAULT_LIMIT, ARCHIVE_READ_MAX_LIMIT, recallArchivedTool, type RecallArchiveArgs } from './archive.ts'
 import type { ResolvedConfig } from './config.ts'
 import { AccCompactionError } from './error.ts'
+import { freshShadowDiagnostic } from './fresh-shadow.ts'
 import { currentRoute } from './measure.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, type AccSnapshot } from './runtime.ts'
@@ -113,7 +114,9 @@ function belowActivationLine(snapshot: AccSnapshot, tool: 'context_status' | 'co
 function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
   const { runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'context_status')
-  return statusText(snapshot, runtime, runtime.forced)
+  const status = statusText(snapshot, runtime, runtime.forced)
+  const shadow = freshShadowDiagnostic(exec.agent?.session ?? {})
+  return shadow === null ? status : `${status}\n${shadow}`
 }
 
 /**

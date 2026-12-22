@@ -24,6 +24,7 @@ import { AccPricingStore } from './pricing-store.ts'
 import { accCompressProjection } from './projection.ts'
 import { accFoldProjectionDefinition } from './rebuild.ts'
 import { AccCompactionRemote } from './remote.ts'
+import { observeFreshShadow } from './fresh-shadow.ts'
 import {
   ACC_MAX_FORCED_FAILURES,
   cancelForcedBelowActivation,
@@ -170,6 +171,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const agent = ctx.agents.get(session.header.id)
     if (agent !== undefined) syncAgentTools(agent)
     if (!ownsSession(session)) return
+    observeFreshShadow(session, event, readResolved().freshShadow)
     if (event.type === 'assistant/message') {
       runtimeOf(session).anchor = anchorOf(event, session, createPricing(event.data.message.source.model))
     }

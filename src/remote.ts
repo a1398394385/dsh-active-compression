@@ -66,13 +66,14 @@ export class AccCompactionRemote extends TypertRemoteService {
     const currentConfig = this.readConfig()
     const { writable, presets } = readPresetCompactionStatuses(this.ctx)
     const pricingState = await this.pricingStore.readPricing(signal)
-    const { summary, rows } = await collectAccStats(this.ctx, signal, pricingState.lookup)
+    const { summary, rows, cache } = await collectAccStats(this.ctx, signal, pricingState.lookup)
     return {
       writable,
       presets,
       allPresetsAccReady: presets.length > 0 && presets.every(preset => preset.accReady),
       summary,
       rows,
+      cache,
       currency: currencyOfPricingRegion(currentConfig.pricingRegion),
       usdExchangeRate: pricingState.usdExchangeRate ?? DEFAULT_USD_EXCHANGE_RATE,
       pricingAvailable: pricingState.available,

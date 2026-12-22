@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from './projection.ts'
 import { buildView, renderManifest, type AccBlock, type AccManifest, type AccPricing, type AccView } from './blocks.ts'
@@ -315,6 +315,7 @@ export function compressContext(
   )
   const record: AccCompressData = {
     ...plan.data,
+    decision: { turn: fold.turn, step: fold.step, anchorSeq: (runtime.anchor?.seq ?? null) as SessionSeq | null },
     hints: runtime.hintCount,
     ...(runtime.lastStatusTokens === null ? {} : { statusTokens: runtime.lastStatusTokens }),
   }

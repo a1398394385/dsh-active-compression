@@ -55,6 +55,8 @@ export interface Config {
   minCompressUnit?: TokenUnit
   /** 是否在压缩折叠大段工具结果（≥512 字符）时写入无损回取索引/墓碑，并开放 `recall_archived_tool`；默认关闭。 */
   losslessToolArchive?: boolean
+  /** 是否只读观察新工具结果并估算保守 Fresh 规则的压缩潜力；默认关闭，不写 surface、不调用模型。 */
+  freshShadow?: boolean
   /** Hard ceiling of the summary budget. */
   summaryBudgetMax?: number
   /** Unit of summaryBudgetMax. */
@@ -115,6 +117,7 @@ export const Config = z.object({
   summaryBudgetMax: z.number().step(1).min(1).volatile(),
   summaryBudgetMaxUnit: UNIT.default('percent').volatile(),
   losslessToolArchive: z.boolean().default(false).volatile(),
+  freshShadow: z.boolean().default(false).volatile(),
   manifestRenderBudget: z.number().step(1).min(0).volatile(),
   summaryDivisor: z.number().step(1).min(1).default(ACC_DEFAULT_PARAMS.summaryDivisor).volatile(),
   tailTurns: z.number().step(1).min(0).volatile(),
@@ -156,6 +159,8 @@ export interface ResolvedConfig {
   readonly summaryBudgetMaxUnit: TokenUnit
   /** 是否开启可选无损工具归档（基于 DSH 会话日志按 seq 回取）。 */
   readonly losslessToolArchive: boolean
+  /** 是否开启只读 Fresh 影子评估（默认关闭；不产生真实替换）。 */
+  readonly freshShadow: boolean
   /** 每轮 `context_status` 清单的渲染 token 预算。 */
   readonly manifestRenderBudget: number
   readonly summaryDivisor: number
@@ -237,6 +242,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     summaryBudgetMax: config.summaryBudgetMax ?? defaults.summaryBudgetMax,
     summaryBudgetMaxUnit: config.summaryBudgetMaxUnit ?? 'percent',
     losslessToolArchive: config.losslessToolArchive ?? false,
+    freshShadow: config.freshShadow ?? false,
     manifestRenderBudget: Math.max(ACC_MANIFEST_RENDER_BUDGET_MIN, config.manifestRenderBudget ?? defaults.manifestRenderBudget),
     summaryDivisor: config.summaryDivisor ?? ACC_DEFAULT_PARAMS.summaryDivisor,
     tailTurns: config.tailTurns ?? ACC_DEFAULT_PARAMS.tailTurns,

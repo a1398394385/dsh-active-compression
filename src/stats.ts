@@ -27,7 +27,7 @@ import {
   type BaselineUsageSample,
 } from './stats-baseline.ts'
 import { summarizeAccRows } from './summary.ts'
-import type { AccCompressionStatRow, AccStatsSummary } from './types.ts'
+import type { AccCacheStats, AccCompressionStatRow, AccStatsSummary } from './types.ts'
 
 export { summarizeAccRows } from './summary.ts'
 
@@ -178,14 +178,20 @@ function firstAfter(usage: readonly UsageSample[], seq: number): UsageSample | u
   return usage.find(sample => sample.seq > seq)
 }
 
-/** 压缩记录之前最近一次发出指定工具的请求。 */
-function lastCalling(usage: readonly UsageSample[], seq: number, tool: string): UsageSample | undefined {
+/** 严格位于 seq 之前且有效的最近一条 usage。 */
+function previousValidBefore(usage: readonly UsageSample[], seq: number): UsageSample | undefined {
   for (let index = usage.length - 1; index >= 0; index -= 1) {
     const sample = usage[index]
-    if (sample === undefined || sample.seq >= seq) continue
-    if (sample.calls.some(call => call.name === tool)) return sample
+    if (sample !== undefined && sample.valid && sample.seq < seq) return sample
   }
   return undefined
+}
+
+/** 同路由相邻请求的复用率；不可比时返回 null。 */
+function adjacentReuse(prev: UsageSample | undefined, curr: UsageSample | undefined): number | null {
+  if (prev === undefined || curr === undefined || !prev.valid || !curr.valid) return null
+  if (!sameRoute(prev, curr) || prev.promptTokens <= 0) return null
+  return Math.min(1, curr.cacheRead / prev.promptTokens)
 }
 
 function inRanges(seq: number, ranges: readonly AccRange[]): boolean {
@@ -433,6 +439,12 @@ export function extractSessionAccRows(
     readonly record: CompressRecord
     readonly compressedTokens: number
     readonly requestsAfter: number
+    readonly decisionAnchorSeq: number | null
+    readonly decisionTurn: number | null
+    readonly decisionStep: number | null
+    readonly firstAfterSeq: number | null
+    readonly firstAfterCacheHit: number | null
+    readonly intervalWeightedCacheHit: number | null
     readonly promptDropTokens: number | null
     readonly extraInput: number
     readonly extraOutput: number
@@ -449,10 +461,30 @@ export function extractSessionAccRows(
     const next = records[index + 1]
     const nextSeq = next === undefined ? Number.POSITIVE_INFINITY : next.seq
     const compressedTokens = Math.max(0, record.data.tokensBefore - record.data.tokensAfter)
-    const requestsAfter = usage.filter(sample => sample.seq > record.seq).length
+    // avoidedTokens 只累计到下一次 ACC 改写为止；跨改写继续乘会把同一收益重复外推。
+    const intervalUsage = usage.filter(sample => sample.seq > record.seq && sample.seq < nextSeq)
+    const requestsAfter = intervalUsage.length
 
-    const statusAnchor = lastCalling(usage, record.seq, STATUS_TOOL)
-    const compressAnchor = lastCalling(usage, record.seq, COMPRESS_TOOL)
+    // 新记录用提交时保存的同决策锚点；历史记录无该字段时才回退到记录前最近有效 usage。
+    const explicitAnchorSeq = record.data.decision?.anchorSeq ?? null
+    const decisionAnchor = explicitAnchorSeq !== null
+      ? usage.find(sample => sample.seq === explicitAnchorSeq && sample.valid && sample.seq < record.seq)
+      : previousValidBefore(usage, record.seq)
+    const previousRecordSeq = index === 0 ? -1 : records[index - 1]!.seq
+    const compressAnchor = decisionAnchor?.calls.some(call => call.name === COMPRESS_TOOL) === true
+      ? decisionAnchor
+      : undefined
+    let statusAnchor: UsageSample | undefined
+    if (compressAnchor !== undefined) {
+      for (let cursor = usage.indexOf(compressAnchor) - 1; cursor >= 0; cursor -= 1) {
+        const sample = usage[cursor]
+        if (sample === undefined || !sample.valid || sample.seq <= previousRecordSeq) break
+        if (sample.calls.some(call => call.name === STATUS_TOOL)) {
+          statusAnchor = sample
+          break
+        }
+      }
+    }
     const extra = new Set<UsageSample>()
     for (const anchor of [statusAnchor, compressAnchor]) {
       if (anchor === undefined) continue
@@ -472,14 +504,16 @@ export function extractSessionAccRows(
     }
 
     const firstValidAfter = usage.find(sample => sample.seq > record.seq && sample.valid)
+    const beforeFirstAfter = firstValidAfter === undefined ? undefined : previousValidBefore(usage, firstValidAfter.seq)
+    const firstAfterCacheHit = adjacentReuse(beforeFirstAfter, firstValidAfter)
     let promptDropTokens: number | null = null
     if (
-      compressAnchor !== undefined
-      && compressAnchor.valid
+      decisionAnchor !== undefined
+      && compressAnchor !== undefined
       && firstValidAfter !== undefined
-      && sameRoute(compressAnchor, firstValidAfter)
+      && sameRoute(decisionAnchor, firstValidAfter)
     ) {
-      promptDropTokens = Math.max(0, compressAnchor.promptTokens - firstValidAfter.promptTokens)
+      promptDropTokens = Math.max(0, decisionAnchor.promptTokens - firstValidAfter.promptTokens)
     }
 
     const standaloneStatus = isStandaloneStatusSample(statusAnchor, compressAnchor) ? statusAnchor : undefined
@@ -502,11 +536,20 @@ export function extractSessionAccRows(
       const rate = steady.get(sample.seq)
       if (rate !== undefined) rates.push(rate)
     }
+    const validInterval = intervalUsage.filter(sample => sample.valid)
+    const intervalPrompt = validInterval.reduce((sum, sample) => sum + sample.promptTokens, 0)
+    const intervalCacheRead = validInterval.reduce((sum, sample) => sum + sample.cacheRead, 0)
 
     return {
       record,
       compressedTokens,
       requestsAfter,
+      decisionAnchorSeq: decisionAnchor?.seq ?? null,
+      decisionTurn: record.data.decision?.turn ?? null,
+      decisionStep: record.data.decision?.step ?? null,
+      firstAfterSeq: firstValidAfter?.seq ?? null,
+      firstAfterCacheHit,
+      intervalWeightedCacheHit: intervalPrompt > 0 ? intervalCacheRead / intervalPrompt : null,
       promptDropTokens,
       extraInput,
       extraOutput,
@@ -580,6 +623,12 @@ export function extractSessionAccRows(
       savedTokens: item.compressedTokens,
       avoidedTokens,
       requestsAfter: item.requestsAfter,
+      decisionAnchorSeq: item.decisionAnchorSeq,
+      decisionTurn: item.decisionTurn,
+      decisionStep: item.decisionStep,
+      firstAfterSeq: item.firstAfterSeq,
+      firstAfterCacheHit: item.firstAfterCacheHit,
+      intervalWeightedCacheHit: item.intervalWeightedCacheHit,
       promptDropTokens: item.promptDropTokens,
       prefixRetention: item.prefixRetention,
       pageFaults: item.pageFaults,
@@ -601,6 +650,90 @@ export function extractSessionAccRows(
       supersedesCount: record.data.supersedes.length,
     }
   })
+}
+
+/**
+ * 只读汇总一个会话日志可见的请求缓存口径：整体加权、请求算术、相邻复用与 ACC 边界。
+ * 不把上游未上报的内部缓存、金额或 TTL 当作已知事实。
+ * @param events - 按 seq 递增的会话事件。
+ * @returns 该会话的整体缓存统计。
+ */
+export function extractSessionCacheStats(events: readonly SessionEvent[]): AccCacheStats {
+  const usage: UsageSample[] = []
+  const boundaries: number[] = []
+  for (const event of events) {
+    if (event.type === 'assistant/message') {
+      const sample = usageSampleOf(event, new Map(), new Map())
+      if (sample !== null) usage.push(sample)
+      continue
+    }
+    if (pluginRecordOf(event)?.type === ACC_COMPRESS_RECORD_TYPE) boundaries.push(event.seq)
+  }
+  const valid = usage.filter(sample => sample.valid)
+  const promptTokens = valid.reduce((sum, sample) => sum + sample.promptTokens, 0)
+  const inputTokens = valid.reduce((sum, sample) => sum + sample.input, 0)
+  const cacheReadTokens = valid.reduce((sum, sample) => sum + sample.cacheRead, 0)
+  const cacheWriteTokens = valid.reduce((sum, sample) => sum + sample.cacheWrite, 0)
+  const outputTokens = valid.reduce((sum, sample) => sum + sample.output, 0)
+  const requestHits = valid.map(sample => sample.cacheRead / sample.promptTokens)
+  let reuseSum = 0
+  let adjacentPairs = 0
+  for (let index = 1; index < valid.length; index += 1) {
+    const rate = adjacentReuse(valid[index - 1], valid[index])
+    if (rate === null) continue
+    reuseSum += rate
+    adjacentPairs += 1
+  }
+  let accBoundaryRequests = 0
+  let accBoundaryUncachedInput = 0
+  for (const boundary of boundaries) {
+    const first = valid.find(sample => sample.seq > boundary)
+    if (first === undefined) continue
+    accBoundaryRequests += 1
+    accBoundaryUncachedInput += first.input
+  }
+  return {
+    requests: valid.length,
+    promptTokens,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    outputTokens,
+    weightedHitRate: promptTokens > 0 ? cacheReadTokens / promptTokens : null,
+    meanRequestHitRate: requestHits.length === 0 ? null : requestHits.reduce((sum, rate) => sum + rate, 0) / requestHits.length,
+    adjacentReuseRate: adjacentPairs > 0 ? reuseSum / adjacentPairs : null,
+    adjacentPairs,
+    accBoundaryRequests,
+    accBoundaryUncachedInput,
+  }
+}
+
+/** 合并多个会话的缓存统计；比率按各自原始分母重算，不平均平均值。 */
+export function mergeAccCacheStats(items: readonly AccCacheStats[]): AccCacheStats {
+  const total: AccCacheStats = {
+    requests: 0, promptTokens: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
+    weightedHitRate: null, meanRequestHitRate: null, adjacentReuseRate: null, adjacentPairs: 0,
+    accBoundaryRequests: 0, accBoundaryUncachedInput: 0,
+  }
+  let requestHitsSum = 0
+  let reuseSum = 0
+  for (const item of items) {
+    total.requests += item.requests
+    total.promptTokens += item.promptTokens
+    total.inputTokens += item.inputTokens
+    total.cacheReadTokens += item.cacheReadTokens
+    total.cacheWriteTokens += item.cacheWriteTokens
+    total.outputTokens += item.outputTokens
+    total.adjacentPairs += item.adjacentPairs
+    total.accBoundaryRequests += item.accBoundaryRequests
+    total.accBoundaryUncachedInput += item.accBoundaryUncachedInput
+    if (item.meanRequestHitRate !== null) requestHitsSum += item.meanRequestHitRate * item.requests
+    if (item.adjacentReuseRate !== null) reuseSum += item.adjacentReuseRate * item.adjacentPairs
+  }
+  total.weightedHitRate = total.promptTokens > 0 ? total.cacheReadTokens / total.promptTokens : null
+  total.meanRequestHitRate = total.requests > 0 ? requestHitsSum / total.requests : null
+  total.adjacentReuseRate = total.adjacentPairs > 0 ? reuseSum / total.adjacentPairs : null
+  return total
 }
 
 function readHostBaselinePolicy(ctx: Context): BaselineCompactionPolicy | undefined {
@@ -625,7 +758,7 @@ export async function collectAccStats(
   ctx: Context,
   signal?: AbortSignal,
   pricing?: PricingLookup,
-): Promise<{ summary: AccStatsSummary; rows: AccCompressionStatRow[] }> {
+): Promise<{ summary: AccStatsSummary; rows: AccCompressionStatRow[]; cache: AccCacheStats }> {
   const liveById = new Map<SessionId, Session>()
   for (const session of ctx.sessions.list()) liveById.set(session.id, session)
 
@@ -633,6 +766,7 @@ export async function collectAccStats(
   const extractOptions: ExtractAccStatsOptions = baselinePolicy === undefined ? {} : { baselinePolicy }
 
   const rows: AccCompressionStatRow[] = []
+  const caches: AccCacheStats[] = []
   const seenIds = new Set<SessionId>()
   const persistence = ctx.get('sessionPersistence')
 
@@ -646,13 +780,16 @@ export async function collectAccStats(
       const live = liveById.get(sessionId)
       if (live !== undefined) {
         // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-        rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing, extractOptions))
+        const events = live.snapshotEvents()
+        rows.push(...extractSessionAccRows(live.header, events, pricing, extractOptions))
+        caches.push(extractSessionCacheStats(events))
         continue
       }
       try {
         await using handle = await persistence.open(sessionId, 'read', options)
         const slice = await handle.read(0, undefined, options)
         rows.push(...extractSessionAccRows(handle.header, slice.events, pricing, extractOptions))
+        caches.push(extractSessionCacheStats(slice.events))
       } catch (error: unknown) {
         if (signal?.aborted) throw error
         const message = error instanceof Error ? error.message : String(error)
@@ -664,9 +801,11 @@ export async function collectAccStats(
   for (const [id, live] of liveById) {
     if (seenIds.has(id)) continue
     // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-    rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing, extractOptions))
+    const events = live.snapshotEvents()
+    rows.push(...extractSessionAccRows(live.header, events, pricing, extractOptions))
+    caches.push(extractSessionCacheStats(events))
   }
 
   rows.sort((a, b) => (b.timestamp - a.timestamp) || (b.seq - a.seq))
-  return { summary: summarizeAccRows(rows), rows }
+  return { summary: summarizeAccRows(rows), rows, cache: mergeAccCacheStats(caches) }
 }

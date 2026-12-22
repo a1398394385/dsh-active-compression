@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
 import { createPricingLookup, parseCloudPricing } from '../src/pricing.ts'
-import { collectAccStats, extractSessionAccRows, summarizeAccRows } from '../src/stats.ts'
+import { collectAccStats, extractSessionAccRows, extractSessionCacheStats, summarizeAccRows } from '../src/stats.ts'
 import {
   BASELINE_SUMMARY_OUTPUT_TOKENS,
   FALLBACK_BASELINE_RETAIN_TARGET_TOKENS,
@@ -177,6 +177,12 @@ describe('acc stats collection', () => {
         savedTokens: 6_500,
         avoidedTokens: 0,
         requestsAfter: 0,
+        decisionAnchorSeq: null,
+        decisionTurn: null,
+        decisionStep: null,
+        firstAfterSeq: null,
+        firstAfterCacheHit: null,
+        intervalWeightedCacheHit: null,
         promptDropTokens: null,
         prefixRetention: null,
         pageFaults: 0,
@@ -212,6 +218,12 @@ describe('acc stats collection', () => {
         savedTokens: 0,
         avoidedTokens: 0,
         requestsAfter: 0,
+        decisionAnchorSeq: null,
+        decisionTurn: null,
+        decisionStep: null,
+        firstAfterSeq: null,
+        firstAfterCacheHit: null,
+        intervalWeightedCacheHit: null,
         promptDropTokens: null,
         prefixRetention: null,
         pageFaults: 0,
@@ -347,6 +359,51 @@ describe('acc stats collection', () => {
       extraOutput: 30,
       extraCacheRead: 0,
       extraCacheWrite: 0,
+    })
+  })
+
+  it('binds attribution to the same decision, cuts the interval at the next rewrite, and reports overall cache separately', () => {
+    const header = headerOf('audit')
+    const events: SessionEvent[] = [
+      assistantEvent(1, { input: 1_000, output: 10, tools: [{ id: 'compress-old', name: 'compress_context' }] }),
+      compressEvent(2, 2_000, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      assistantEvent(3, { input: 1_000, output: 10, cacheRead: 1_000 }),
+      compressEvent(4, 4_000, {
+        tokensBefore: 2_000, tokensAfter: 1_000, summaryTokens: 100,
+        decision: { turn: 2, step: 1, anchorSeq: SessionSeq(3) },
+      }),
+      assistantEvent(5, { input: 500, output: 10, cacheRead: 1_000 }),
+    ]
+    const rows = extractSessionAccRows(header, events)
+    // 第一次记录不跨到第二次改写之后。
+    expect(rows[0]).toMatchObject({ requestsAfter: 1 })
+    // 显式锚点 assistant(3) 没有发出 compress_context，不得借用旧调用 assistant(1)。
+    expect(rows[1]).toMatchObject({
+      decisionAnchorSeq: 3,
+      decisionTurn: 2,
+      decisionStep: 1,
+      firstAfterSeq: 5,
+      firstAfterCacheHit: 0.5,
+      intervalWeightedCacheHit: 1_000 / 1_500,
+      promptDropTokens: null,
+      extraInput: 0,
+      extraOutput: 0,
+      extraCacheRead: 0,
+      requestsAfter: 1,
+    })
+    expect(extractSessionCacheStats(events)).toEqual({
+      requests: 3,
+      promptTokens: 4_500,
+      inputTokens: 2_500,
+      cacheReadTokens: 2_000,
+      cacheWriteTokens: 0,
+      outputTokens: 30,
+      weightedHitRate: 2_000 / 4_500,
+      meanRequestHitRate: (0 + 0.5 + 1_000 / 1_500) / 3,
+      adjacentReuseRate: (1 + 0.5) / 2,
+      adjacentPairs: 2,
+      accBoundaryRequests: 2,
+      accBoundaryUncachedInput: 1_500,
     })
   })
 
