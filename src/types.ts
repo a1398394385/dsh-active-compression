@@ -82,6 +82,8 @@ export interface AccCompressionStatRow {
   extraOutput: number
   /** 本次生成的摘要文本估算 token。 */
   summaryTokens: number
+  /** 压缩时刻尾部保护区占用的估算 token；旧记录缺省。 */
+  protectedTokens?: number
   /**
    * 净避免消耗的 token：基于底座自动压缩锯齿波反事实基线按周期分摊后的免除输入 token，
    * 扣除本次压缩额外输出与独立 `context_status` 轮次消耗（无后续请求或刚跨过基线重置时可为负）。

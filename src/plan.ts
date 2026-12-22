@@ -42,7 +42,7 @@ export interface AccParams {
 export type TokenUnit = 'fixed' | 'percent'
 
 /** 清单渲染预算的默认值，按 token 绝对值计。 */
-export const ACC_MANIFEST_RENDER_BUDGET = 8_000
+export const ACC_MANIFEST_RENDER_BUDGET = 12_000
 
 /** 清单渲染预算的硬下限：最坏头部约 438 token，剩下的仍要列得出一二十行清单。 */
 export const ACC_MANIFEST_RENDER_BUDGET_MIN = 1_024

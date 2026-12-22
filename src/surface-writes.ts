@@ -353,6 +353,10 @@ export function planWrites(
     ...(archiveSection === '' ? [] : [archiveSection]),
   ].join('\n')
   const summaryTokens = pricing.text(text)
+  const protectedTokens = view.entries.reduce(
+    (sum, entry, index) => sum + (view.protectedIndices.has(index) ? entry.tokens : 0),
+    0,
+  )
   const stubTokens = stubbed.reduce((sum, stub) => sum + pricing.text(stubTextBySeq.get(stub.node.seq) ?? STUB_RESULT_TEXT), 0)
   const data: AccCompressData = {
     hostSeq,
@@ -372,6 +376,7 @@ export function planWrites(
     tokensBefore,
     tokensAfter: Math.max(0, tokensBefore - tokens - supersededTokens + summaryTokens + stubTokens - accRemovedTokens),
     summaryTokens,
+    protectedTokens,
     ...(archivedSeqs.length === 0 ? {} : {
       archivedToolCount: archivedSeqs.length,
       archivedRawBytes,

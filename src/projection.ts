@@ -75,6 +75,8 @@ export interface AccCompressData {
   tokensAfter: number
   /** Token size of the summary text. */
   summaryTokens: number
+  /** Estimated tokens held by the protected tail at compression time; absent on older logs. */
+  protectedTokens?: number | undefined
   /** Token size of the `context_status` return that fed this compression; absent on older logs. */
   statusTokens?: number | undefined
   /** `[compress-hint]` messages injected since the previous compression; absent on older logs. */
@@ -117,6 +119,7 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
   tokensBefore: z.number().int().nonnegative(),
   tokensAfter: z.number().int().nonnegative(),
   summaryTokens: z.number().int().nonnegative(),
+  protectedTokens: z.number().int().nonnegative().optional(),
   statusTokens: z.number().int().nonnegative().optional(),
   hints: z.number().int().nonnegative().optional(),
   archivedToolCount: z.number().int().nonnegative().optional(),

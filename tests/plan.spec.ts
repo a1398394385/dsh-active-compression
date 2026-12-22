@@ -168,7 +168,7 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: ACC_DEFAULT_PERCENT_PARAMS.summaryBudgetMax,
       summaryBudgetMaxUnit: 'percent',
-      manifestRenderBudget: 8_000,
+      manifestRenderBudget: 12_000,
       tailTokens: ACC_DEFAULT_PERCENT_PARAMS.tailTokens,
       tailTokensUnit: 'percent',
       tailTurns: ACC_DEFAULT_PARAMS.tailTurns,
@@ -212,7 +212,7 @@ describe('configuration', () => {
       target: 100,
       minCompress: 150,
       summaryBudgetMax: 10,
-      manifestRenderBudget: 8_000,
+      manifestRenderBudget: 12_000,
       tailTokens: 10,
       thinkingMode: 'with-tools',
       tailTurns: p.tailTurns,
@@ -222,7 +222,7 @@ describe('configuration', () => {
       target: p.target,
       minCompress: p.minCompress,
       summaryBudgetMax: p.summaryBudgetMax,
-      manifestRenderBudget: 8_000,
+      manifestRenderBudget: 12_000,
       tailTokens: p.tailTokens,
     })
     const fixed = resolveConfig({
@@ -241,7 +241,7 @@ describe('configuration', () => {
       target: 10_000,
       minCompress: 15_000,
       summaryBudgetMax: 1_000,
-      manifestRenderBudget: 8_000,
+      manifestRenderBudget: 12_000,
       tailTokens: 1_000,
     })
     const mixed = resolveConfig({

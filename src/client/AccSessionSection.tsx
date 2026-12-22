@@ -155,6 +155,9 @@ function HistoryEntry({
         <span>{`${t('panelMetaFolded')} ${row.compressedCount} ${t('panelUnitBlock')}`}</span>
         <span>{`${t('panelMetaKept')} ${row.keptCount} ${t('panelUnitBlock')}`}</span>
         <span>{`${t('panelMetaSummary')} ${formatPanelTokens(row.summaryTokens)} ${t('panelUnitToken')}`}</span>
+        {row.protectedTokens !== undefined && (
+          <span>{`${t('panelMetaProtected')} ${formatPanelTokens(row.protectedTokens)} ${t('panelUnitToken')}`}</span>
+        )}
         {row.pageFaults > 0 && <span>{t('panelMetaFaults', { n: row.pageFaults })}</span>}
         {hasNetCost && (
           <span className={isNegCost ? css.metaNegative : css.metaPositive}>

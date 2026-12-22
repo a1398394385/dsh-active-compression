@@ -590,6 +590,7 @@ export function extractSessionAccRows(
       extraCacheRead: item.extraCacheRead,
       extraCacheWrite: item.extraCacheWrite,
       summaryTokens: record.data.summaryTokens,
+      ...(record.data.protectedTokens === undefined ? {} : { protectedTokens: record.data.protectedTokens }),
       netSavedTokens,
       savedCost,
       capexCost,

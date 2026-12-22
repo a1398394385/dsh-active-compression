@@ -110,6 +110,7 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         extraCacheRead: 900,
         extraCacheWrite: 0,
         summaryTokens: 450,
+        protectedTokens: 12_400,
         netSavedTokens: 960,
         savedCost: 3.6,
         capexCost: 0.1,
@@ -529,7 +530,7 @@ describe('active-compression client settings & stats section', () => {
     expect(placeholderOf('Verbatim ceiling')).toBe('10')
     expect(placeholderOf('Minimum fold')).toBe('15')
     expect(placeholderOf('Summary budget cap')).toBe('1')
-    expect(placeholderOf('Manifest render budget')).toBe('8000')
+    expect(placeholderOf('Manifest render budget')).toBe('12000')
     expect(placeholderOf('Tail turns')).toBe('4')
     expect(placeholderOf('Tail tokens')).toBe('1')
     expect(placeholderOf('Tail user messages')).toBe('20')
@@ -732,6 +733,7 @@ describe('active-compression client settings & stats section', () => {
     expect(s1Render.container.textContent).toContain('18.0k → 17.5k')
     expect(s1Render.container.textContent).toContain('↓500')
     expect(s1Render.container.textContent).not.toContain('≈−12.0k')
+    expect(s1Render.container.textContent).toContain('Protected 12.4k tok')
     expect(s1Render.container.textContent).not.toContain('Tombstones')
     s1Render.unmount()
 
