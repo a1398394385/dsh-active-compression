@@ -1,6 +1,6 @@
 # Copyright and attribution notices
 
-This branch (`feat/phase0-audit-fresh-shadow`, proposed as PR #2) is based on the
+This branch (`feat/phase0-audit-fresh-shadow`, proposed as PR #3) is based on the
 upstream `main` of <https://github.com/a1398394385/dsh-active-compression> at
 `fafe2e04f54436d476afbd736036f11b33bcc852` (v0.6.0 line).
 

@@ -1,7 +1,7 @@
 # ACC × CCI 研究与 Phase 0 设计依据
 
 > 日期：2026-12-22
-> 对应 PR：#2（分支 `feat/phase0-audit-fresh-shadow`）
+> 对应 PR：#3（分支 `feat/phase0-audit-fresh-shadow`；GitHub 实际分配的编号）
 > 基线：ACC upstream `main` @ `fafe2e0`（v0.6.0 线）。
 > 本文只解释为什么 PR #2 只提出“审计口径修正 + 默认关闭的 Fresh 影子评估”，以及哪些内容有意不做。它不是收益承诺；所有 Fresh 数字均为字符/4代理量，不是供应商实收 token。
 
