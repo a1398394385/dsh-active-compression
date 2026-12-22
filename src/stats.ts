@@ -465,11 +465,15 @@ export function extractSessionAccRows(
     const intervalUsage = usage.filter(sample => sample.seq > record.seq && sample.seq < nextSeq)
     const requestsAfter = intervalUsage.length
 
-    // 新记录用提交时保存的同决策锚点；历史记录无该字段时才回退到记录前最近有效 usage。
+    // 新记录用提交时保存的同决策锚点；仅历史记录（完全没有 decision 字段）才回退。
+    // 新记录显式 anchorSeq:null 表示同决策锚点不可得，绝不能借用上一条记录的旧调用。
+    const hasDecision = record.data.decision !== undefined
     const explicitAnchorSeq = record.data.decision?.anchorSeq ?? null
-    const decisionAnchor = explicitAnchorSeq !== null
-      ? usage.find(sample => sample.seq === explicitAnchorSeq && sample.valid && sample.seq < record.seq)
-      : previousValidBefore(usage, record.seq)
+    const decisionAnchor = !hasDecision
+      ? previousValidBefore(usage, record.seq)
+      : explicitAnchorSeq === null
+        ? undefined
+        : usage.find(sample => sample.seq === explicitAnchorSeq && sample.valid && sample.seq < record.seq)
     const previousRecordSeq = index === 0 ? -1 : records[index - 1]!.seq
     const compressAnchor = decisionAnchor?.calls.some(call => call.name === COMPRESS_TOOL) === true
       ? decisionAnchor

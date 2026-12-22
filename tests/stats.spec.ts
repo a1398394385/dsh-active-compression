@@ -407,6 +407,38 @@ describe('acc stats collection', () => {
     })
   })
 
+  it('treats an explicit decision.anchorSeq:null as unavailable instead of borrowing an older compress call', () => {
+    const header = headerOf('explicit-null-anchor')
+    const events: SessionEvent[] = [
+      assistantEvent(1, {
+        input: 3_000, output: 10,
+        tools: [{ id: 'old-compress', name: 'compress_context' }],
+      }),
+      compressEvent(2, 2_000, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      compressEvent(3, 3_000, {
+        tokensBefore: 5_000, tokensAfter: 2_000, summaryTokens: 100,
+        decision: { turn: 2, step: 1, anchorSeq: null },
+      }),
+      assistantEvent(4, { input: 1_000, output: 10, cacheRead: 500 }),
+    ]
+    const rows = extractSessionAccRows(header, events)
+    expect(rows[1]).toMatchObject({
+      seq: 3,
+      decisionAnchorSeq: null,
+      decisionTurn: 2,
+      decisionStep: 1,
+      firstAfterSeq: 4,
+      firstAfterCacheHit: 500 / 3_000,
+      intervalWeightedCacheHit: 500 / 1_500,
+      promptDropTokens: null,
+      extraInput: 0,
+      extraOutput: 0,
+      extraCacheRead: 0,
+      extraCacheWrite: 0,
+      requestsAfter: 1,
+    })
+  })
+
   it('counts a page fault only when a folded read is not edited before it is read again', () => {
     const header = headerOf('page-faults')
     const events: SessionEvent[] = [
