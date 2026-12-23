@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createDeveloperMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
+import { ROLE_OVERHEAD, estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
 import { countTokens } from 'acc-tokenizer'
 import { anchorOf, contextWindowOf, createPricing, currentRoute, localTokens, pricing, totalTokens, type AccAnchor } from '../src/measure.ts'
 import { ROUTE, createSession, userMessage, writeRoute, writeSystem, writeTurn } from './support.ts'
@@ -157,14 +157,13 @@ describe('createPricing with acc-tokenizer', () => {
     writeTurn(session, 1, { prompt: sample, text: sample })
 
     const fallbackLocal = localTokens(session, pricing)
-    const gptPricing = createPricing('openai/gpt-4o')
-    const deepseekPricing = createPricing('deepseek-v4')
-    const minimaxPricing = createPricing('minimax/MiniMax-M2.5')
-
-    expect(gptPricing.text(sample)).toBe(countTokens('openai/gpt-4o', sample) + 4)
-    expect(deepseekPricing.text(sample)).toBe(countTokens('deepseek-v4', sample) + 4)
-    expect(minimaxPricing.text(sample)).toBe(countTokens('minimax/MiniMax-M2.5', sample) + 4)
-    expect(localTokens(session, gptPricing)).not.toBe(fallbackLocal)
+    // 两条消息各含一个相同的文本块。缺少原生绑定时，模型计数与默认估算可以相同。
+    for (const model of ['openai/gpt-4o', 'deepseek-v4', 'minimax/MiniMax-M2.5']) {
+      const modelPricing = createPricing(model)
+      const blockTokens = countTokens(model, sample) + 4
+      expect(modelPricing.text(sample)).toBe(blockTokens)
+      expect(localTokens(session, modelPricing)).toBe(2 * (blockTokens + ROLE_OVERHEAD))
+    }
     expect(localTokens(session, pricing)).toBe(fallbackLocal)
     expect(createPricing('local/custom-llama')).toBe(pricing)
   })
