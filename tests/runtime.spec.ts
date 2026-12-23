@@ -475,6 +475,7 @@ describe('compressContext', () => {
     armed(snapshot, runtime)
     statusText(snapshot, runtime, true)
     runtime.hintCount = 2
+    runtime.anchor = { ...ROUTE, seq: 2, promptTokens: 2000, local: 2000 }
     const before = session.snapshotEvents().length
     Object.assign(runtime, { forced: true, failures: 2, ultimatumShown: true, overflowed: true })
     const text = run(current, ['b1'], 'folded state', true)
@@ -498,7 +499,7 @@ describe('compressContext', () => {
     const declared = session.snapshotEvents().slice(before).find(event => event.type === ACC_COMPRESS_RECORD_TYPE)
     if (declared === undefined) throw new Error('fixture: compression record missing')
     const data = accCompressDataSchema.parse(pluginRecordOf(declared)?.data)
-    expect(data).toMatchObject({ hints: 2 })
+    expect(data).toMatchObject({ hints: 2, decision: { turn: current.fold.turn, step: current.fold.step, anchorSeq: 2 } })
     expect(data.statusTokens).toBeGreaterThan(0)
     expect(runtime).toMatchObject({
       lastStatusTokens: null,

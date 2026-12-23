@@ -643,3 +643,15 @@ describe('acc stats collection', () => {
     expect(rows[0]!.netSavedTokens).toBe(30_000 - 3_500 + BASELINE_SUMMARY_OUTPUT_TOKENS - 10)
   })
 })
+
+it('优先使用明确锚点，空锚点不借用旧请求', () => {
+  for (const anchorSeq of [SessionSeq(1), null]) {
+    const rows = extractSessionAccRows(headerOf('anchor'), [
+      assistantEvent(1, { input: 900, tools: [{ id: 'a', name: 'compress_context' }] }),
+      assistantEvent(2, { input: 800, tools: [{ id: 'b', name: 'compress_context' }] }),
+      compressEvent(3, 1003, { decision: { turn: 1, step: 1, anchorSeq } }),
+      assistantEvent(4, { input: 500 }),
+    ])
+    expect(rows[0]?.promptDropTokens).toBe(anchorSeq === null ? null : 400)
+  }
+})

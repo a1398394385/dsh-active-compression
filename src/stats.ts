@@ -452,7 +452,11 @@ export function extractSessionAccRows(
     const requestsAfter = usage.filter(sample => sample.seq > record.seq).length
 
     const statusAnchor = lastCalling(usage, record.seq, STATUS_TOOL)
-    const compressAnchor = lastCalling(usage, record.seq, COMPRESS_TOOL)
+    // 只有旧日志允许回溯。明确缺失的锚点不能借用之前的失败请求。
+    const decision = record.data.decision
+    const compressAnchor = decision === undefined
+      ? lastCalling(usage, record.seq, COMPRESS_TOOL)
+      : usage.find(sample => sample.seq === decision.anchorSeq && sample.seq < record.seq && sample.valid)
     const extra = new Set<UsageSample>()
     for (const anchor of [statusAnchor, compressAnchor]) {
       if (anchor === undefined) continue

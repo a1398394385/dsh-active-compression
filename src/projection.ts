@@ -59,6 +59,12 @@ export interface AccArchiveMeta {
 
 /** One durable compression decision. */
 export interface AccCompressData {
+  /** 旧日志没有决策信息，显式空锚点表示本次无法关联请求。 */
+  decision?: {
+    turn: number | null
+    step: number | null
+    anchorSeq: SessionSeq | null
+  } | undefined
   /** The surface node the summary replaces; `null` when the summary was appended. */
   hostSeq: SessionSeq | null
   /** Inclusive surface ranges replaced by empty nodes, one replacement each. */
@@ -118,6 +124,11 @@ const rangeSchema = z.object({
 
 /** Runtime validation of a durable {@link AccCompressData} read back from a log. */
 export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
+  decision: z.object({
+    turn: z.number().int().nonnegative().nullable(),
+    step: z.number().int().nonnegative().nullable(),
+    anchorSeq: seqSchema.nullable(),
+  }).strict().optional(),
   hostSeq: seqSchema.nullable(),
   voidedRanges: z.array(rangeSchema),
   stubbedResults: z.array(seqSchema),
