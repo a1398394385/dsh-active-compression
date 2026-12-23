@@ -1,19 +1,8 @@
-/**
- * 反事实底座自动压缩仿真与周期比例归因：
- *
- * 在不开启 ACC 时，会话上下文并不会无限膨胀下去，而是在抵达底座阈值（按模型窗口
- * `contextWindow` 与 `compaction-basic` 策略动态计算，约 80% 窗口；未知窗口兜底 850K）
- * 时触发一次自动压缩，把上下文折回摘要加保留尾部（约 16% 窗口加摘要，未知窗口兜底
- * 175K），并同步产生一次摘要输出与尾部缓存重建费。
- *
- * 本模块顺着真实有效请求序列维护反事实 `promptTokens` 曲线，统计每轮真实读差额、
- * 跨阶梯价差与免除的底座压缩费，并在多轮压缩间按周期权重分摊回各条压缩记录，保证
- * 单会话各行净节省之和严格等于会话反事实总净节省。
- *
- * @module
- */
-
-import type { PricingLookup } from './pricing.ts'
+/** 在同一会话内逐次比较实际请求与关闭 ACC 后的原生请求。 */
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { costOfTokens, type PricingLookup } from './pricing.ts'
+import { rangeBucket } from './summary.ts'
+import type { AccSavings } from './types.ts'
 
 /** 与 `@deepseek-ai/dsh-compaction-basic` 对齐的默认触发阈值占窗口比例。 */
 export const DEFAULT_BASELINE_THRESHOLD_RATIO = 0.8
@@ -59,6 +48,7 @@ export interface BaselineSpec {
 
 /** 反事实轨迹仿真所需的单条有效请求样本。 */
 export interface BaselineUsageSample {
+  readonly accCall: boolean
   readonly seq: number
   readonly time: number
   readonly provider: string
@@ -70,35 +60,6 @@ export interface BaselineUsageSample {
   readonly promptTokens: number
   readonly contextWindow: number | undefined
   readonly maxTokens: number | undefined
-}
-
-/** 反事实归因所需的单条 ACC 压缩决策摘要。 */
-export interface BaselineAccRecord {
-  readonly index: number
-  readonly seq: number
-  /** 用于反事实积压追踪与分摊权重的压降基数（优先 `promptDropTokens`，否则 `compressedTokens`）。 */
-  readonly tokenDropBasis: number
-  /** 该行是否具备完整实测降幅且锚点及重算请求皆可匹配云端定价。 */
-  readonly costEligible: boolean
-  /** 紧邻该压缩后触发缓存重建的首个有效请求序号；不存在时为 `undefined`。 */
-  readonly rebuildTurnSeq: number | undefined
-}
-
-/** 整条会话的反事实基线归因结果。 */
-export interface BaselineAttributionResult {
-  /** 归因到各条压缩记录的避免 prompt 读入 token（未扣除 ACC 自身开销；可含基线重置后的负差）。 */
-  readonly avoidedPromptTokensByRecord: readonly number[]
-  /** 相对无上限外推的存活比例 `[0, 1]`，用于同口径缩放启发式 `avoidedTokens`。 */
-  readonly avoidedSurvivalRatioByRecord: readonly number[]
-  /** 归因到各条压缩记录的反事实毛节省金额（元，含省下的底座压缩费）；不可计价记录为 `null`。 */
-  readonly savedCostByRecord: readonly (number | null)[]
-  /** 仿真过程中反事实曲线触顶并发生底座自动压缩的次数。 */
-  readonly counterfactualCompactions: number
-}
-
-interface ActiveWeightEntry {
-  readonly record: BaselineAccRecord
-  weight: number
 }
 
 /**
@@ -157,176 +118,122 @@ export function resolveBaselineSpec(
   }
 }
 
-/**
- * 在单一会话内仿真「关闭 ACC、仅依赖底座自动压缩」的反事实上下文曲线，
- * 并把真实节省与底座抵扣按周期权重分摊到每条 ACC 压缩记录。
- * @param validUsage - 按 `seq` 递增的真实有效请求用量样本。
- * @param records - 按 `seq` 递增的 ACC 压缩记录摘要。
- * @param realBaseSeqs - 真实日志里已发生的 `compaction/summary` 序号（用于避免重复缩水）。
- * @param pricing - 可选定价查询器。
- * @param policy - 可选底座自动压缩策略。
- * @returns 每条压缩记录归因后的 token、存活比与节省金额。
- */
-export function attributeBaselineSavings(
-  validUsage: readonly BaselineUsageSample[],
-  records: readonly BaselineAccRecord[],
-  realBaseSeqs: readonly number[],
-  pricing?: PricingLookup,
-  policy: BaselineCompactionPolicy = {},
-): BaselineAttributionResult {
-  const count = records.length
-  const avoidedPromptTokensByRecord = new Array<number>(count).fill(0)
-  const naiveExposure = new Array<number>(count).fill(0)
-  const savedCostAccum = new Array<number>(count).fill(0)
-
-  if (count === 0 || validUsage.length === 0) {
-    return {
-      avoidedPromptTokensByRecord,
-      avoidedSurvivalRatioByRecord: new Array<number>(count).fill(1),
-      savedCostByRecord: records.map(() => null),
-      counterfactualCompactions: 0,
-    }
-  }
-
-  const rebuildSeqs = new Set<number>()
-  for (const rec of records) {
-    if (rec.rebuildTurnSeq !== undefined) rebuildSeqs.add(rec.rebuildTurnSeq)
-  }
-
-  const active: ActiveWeightEntry[] = []
-  let nextAccIdx = 0
-  let nextRealBaseIdx = 0
-  let prevSample: BaselineUsageSample | undefined
-  let cfPrompt = 0
-  let counterfactualCompactions = 0
-
-  for (const sample of validUsage) {
-    let accDroppedBetween = 0
-    while (nextAccIdx < count) {
-      const candidate = records[nextAccIdx]
-      if (candidate === undefined || candidate.seq >= sample.seq) break
-      nextAccIdx += 1
-      active.push({ record: candidate, weight: candidate.tokenDropBasis })
-      accDroppedBetween += candidate.tokenDropBasis
-    }
-
-    let hasRealBaseBetween = false
-    while (nextRealBaseIdx < realBaseSeqs.length) {
-      const baseSeq = realBaseSeqs[nextRealBaseIdx]
-      if (baseSeq === undefined || baseSeq >= sample.seq) break
-      nextRealBaseIdx += 1
-      hasRealBaseBetween = true
-    }
-
-    if (prevSample === undefined) {
-      cfPrompt = sample.promptTokens + accDroppedBetween
-    } else {
-      const rawDelta = sample.promptTokens - prevSample.promptTokens
-      if (accDroppedBetween > 0) {
-        cfPrompt = Math.max(0, cfPrompt + rawDelta + accDroppedBetween)
-      } else if (hasRealBaseBetween) {
-        // 真实会话触发原生压缩时：若反事实尚未分叉则保持同步；已分叉时忽略现实落差，走独立底座周期。
-        cfPrompt = Math.abs(cfPrompt - prevSample.promptTokens) < 1
-          ? sample.promptTokens
-          : Math.max(0, cfPrompt + Math.max(0, rawDelta))
-      } else {
-        cfPrompt = Math.max(0, cfPrompt + rawDelta)
+export function simulateSession(
+  sessionId: string,
+  samples: readonly BaselineUsageSample[],
+  drops: readonly { seq: number; tokens: number }[],
+  summaries: readonly SessionEvent<'compaction/summary'>[],
+  pricing: PricingLookup | undefined,
+  policy: BaselineCompactionPolicy | undefined,
+  asOf: number,
+): AccSavings[] {
+  // 同一筛选区间内的请求可以合并，跨天会话仍按请求发生时间入账。
+  const buckets = new Map<number, AccSavings>()
+  function entry(time: number): AccSavings {
+    const period = rangeBucket(time, asOf)
+    let row = buckets.get(period)
+    if (!row) {
+      row = {
+        sessionId, timestamp: time, promptDelta: 0, netSavedTokens: 0, netSavedCost: 0,
+        extraInput: 0, extraOutput: 0, extraCacheRead: 0, extraCacheWrite: 0,
       }
+      buckets.set(period, row)
     }
-    prevSample = sample
+    return row
+  }
 
-    if (active.length === 0) continue
+  // 两线之间的输入差可以为负。底座重置时覆盖旧差额，后续 ACC 只改变当前位置。
+  let offset = 0
+  let previous = 0
+  let index = 0
+  let native = 0
+  let rebuild = false
+  for (const sample of samples) {
+    while (index < drops.length && drops[index]!.seq < sample.seq) {
+      const drop = drops[index++]!.tokens
+      offset += drop
+      // 若同一请求间隔内还有原生重置，只补回剩余降幅。
+      previous -= drop
+      rebuild = true
+    }
+    while (native < summaries.length && summaries[native]!.seq < sample.seq) {
+      const event = summaries[native++]!
+      if (index === 0 || event.seq < drops[0]!.seq) continue
+      chargeSummary(event)
+      // 实际线重置时，无 ACC 线仍从原来的水位继续增长。
+      offset += Math.max(0, previous - sample.promptTokens)
+      previous = 0
+      rebuild = true
+    }
+    if (sample.promptTokens > 0) previous = sample.promptTokens
+    if (!sample.accCall && (index === 0 || sample.promptTokens === 0)) continue
+    const row = entry(sample.time)
+    const rates = pricing?.rateFor(sample.model, sample.time, sample.promptTokens)
+    if (!rates) row.netSavedCost = null
+    else if (row.netSavedCost !== null) row.netSavedCost -= costOfTokens(sample, rates)
+
+    if (sample.accCall) {
+      row.extraInput += sample.input
+      row.extraOutput += sample.output
+      row.extraCacheRead += sample.cacheRead
+      row.extraCacheWrite += sample.cacheWrite
+      row.netSavedTokens -= sample.promptTokens + sample.output
+      continue
+    }
 
     const spec = resolveBaselineSpec(sample.contextWindow, sample.maxTokens, policy)
-    let baseCostOnTurn = 0
-    let baseExtraTokensOnTurn = 0
-
-    // 仅在反事实确实高于现实且达到底座触发阈值时，才模拟底座压缩重置，防止无分叉日志出现伪触发。
-    if (cfPrompt >= spec.thresholdTokens && cfPrompt > sample.promptTokens) {
-      counterfactualCompactions += 1
-      const preResetPrompt = cfPrompt
-      if (pricing !== undefined) {
-        const rateAtTrigger = pricing.rateFor(sample.model, sample.time, preResetPrompt)
-        if (rateAtTrigger !== undefined) {
-          const rebuildRate = rateAtTrigger.cacheWritePerMillion > 0
-            ? Math.max(0, rateAtTrigger.cacheWritePerMillion - rateAtTrigger.cacheReadPerMillion)
-            : Math.max(0, rateAtTrigger.inputPerMillion - rateAtTrigger.cacheReadPerMillion)
-          baseCostOnTurn = (
-            preResetPrompt * rateAtTrigger.cacheReadPerMillion
-            + BASELINE_SUMMARY_OUTPUT_TOKENS * rateAtTrigger.outputPerMillion
-            + spec.retainTailTokens * rebuildRate
-          ) / 1_000_000
-        }
+    let prompt = Math.max(0, sample.promptTokens + offset)
+    const reset = prompt >= spec.thresholdTokens
+    if (reset) {
+      const summaryRates = pricing?.rateFor(sample.model, sample.time, prompt)
+      row.netSavedTokens += prompt + BASELINE_SUMMARY_OUTPUT_TOKENS
+      if (!summaryRates) row.netSavedCost = null
+      else if (row.netSavedCost !== null) {
+        row.netSavedCost += costOfTokens({
+          input: 0, output: BASELINE_SUMMARY_OUTPUT_TOKENS, cacheRead: prompt, cacheWrite: 0,
+        }, summaryRates)
       }
-      baseExtraTokensOnTurn = BASELINE_SUMMARY_OUTPUT_TOKENS
-      cfPrompt = spec.retainTargetTokens
-
-      // 被底座重置后，只有约 retainTarget/preReset 比例的历史延续到下一周期，旧权重按比例衰减以防后期摊薄过久。
-      const decay = preResetPrompt > 0 ? Math.min(1, spec.retainTargetTokens / preResetPrompt) : 0
-      for (const entry of active) {
-        entry.weight *= decay
-      }
+      prompt = spec.retainTargetTokens
     }
-
-    const deltaTokens = cfPrompt - sample.promptTokens
-    let turnSavedCost = 0
-    if (pricing !== undefined) {
-      const rActual = pricing.rateFor(sample.model, sample.time, sample.promptTokens)
-      const rCf = pricing.rateFor(sample.model, sample.time, cfPrompt)
-      if (rActual !== undefined && rCf !== undefined) {
-        turnSavedCost = (cfPrompt * rCf.cacheReadPerMillion - sample.promptTokens * rActual.cacheReadPerMillion) / 1_000_000
-        if (
-          rCf.inputPerMillion !== rActual.inputPerMillion
-          || rCf.outputPerMillion !== rActual.outputPerMillion
-          || rCf.cacheWritePerMillion !== rActual.cacheWritePerMillion
-        ) {
-          if (!rebuildSeqs.has(sample.seq)) {
-            turnSavedCost += (
-              sample.input * (rCf.inputPerMillion - rActual.inputPerMillion)
-              + sample.cacheWrite * (rCf.cacheWritePerMillion - rActual.cacheWritePerMillion)
-            ) / 1_000_000
-          }
-          turnSavedCost += (sample.output * (rCf.outputPerMillion - rActual.outputPerMillion)) / 1_000_000
-        }
-      }
+    offset = prompt - sample.promptTokens
+    row.promptDelta += offset
+    row.netSavedTokens += offset
+    const base = pricing?.rateFor(sample.model, sample.time, prompt)
+    if (!base) row.netSavedCost = null
+    else if (row.netSavedCost !== null) {
+      // 实际用量已经包含重建费用。原生线只在自身重置后重建尾部。
+      const input = reset ? (base.cacheWritePerMillion > 0 ? 0 : spec.retainTailTokens)
+        : rebuild ? 0 : Math.min(prompt, sample.input)
+      const cacheWrite = reset ? spec.retainTailTokens - input
+        : rebuild ? 0 : Math.min(prompt - input, sample.cacheWrite)
+      row.netSavedCost += costOfTokens({
+        input, output: sample.output, cacheRead: prompt - input - cacheWrite, cacheWrite,
+      }, base)
     }
-
-    let totalWeight = 0
-    for (const entry of active) {
-      totalWeight += entry.weight
-      naiveExposure[entry.record.index] = (naiveExposure[entry.record.index] ?? 0) + entry.record.tokenDropBasis
-    }
-
-    if (totalWeight <= 0) continue
-
-    const turnTokenPool = deltaTokens + baseExtraTokensOnTurn
-    const turnCostPool = turnSavedCost + baseCostOnTurn
-    for (const entry of active) {
-      const share = entry.weight / totalWeight
-      if (share === 0) continue
-      const idx = entry.record.index
-      avoidedPromptTokensByRecord[idx] = (avoidedPromptTokensByRecord[idx] ?? 0) + share * turnTokenPool
-      if (entry.record.costEligible) {
-        savedCostAccum[idx] = (savedCostAccum[idx] ?? 0) + share * turnCostPool
-      }
+    rebuild = false
+  }
+  if (drops.length > 0) {
+    for (const event of summaries.slice(native)) {
+      if (event.seq > drops[0]!.seq) chargeSummary(event)
     }
   }
+  return [...buckets.values()]
 
-  const avoidedSurvivalRatioByRecord = records.map((_rec, idx) => {
-    const naive = naiveExposure[idx] ?? 0
-    if (naive <= 0) return 1
-    const actual = avoidedPromptTokensByRecord[idx] ?? 0
-    return Math.max(0, Math.min(1, actual / naive))
-  })
-
-  const savedCostByRecord = records.map((rec, idx) => (
-    rec.costEligible ? (savedCostAccum[idx] ?? 0) : null
-  ))
-
-  return {
-    avoidedPromptTokensByRecord,
-    avoidedSurvivalRatioByRecord,
-    savedCostByRecord,
-    counterfactualCompactions,
+  function chargeSummary(event: SessionEvent<'compaction/summary'>): void {
+    const row = entry(event.time)
+    const { model, usage } = event.data
+    if (!usage) {
+      row.netSavedCost = null
+      return
+    }
+    const input = usage.inputTokens
+    const cacheRead = usage.cacheReadTokens ?? 0
+    const cacheWrite = usage.cacheWriteTokens ?? 0
+    const output = usage.outputTokens
+    const prompt = input + cacheRead + cacheWrite
+    row.netSavedTokens -= prompt + output
+    const rates = pricing?.rateFor(model, event.time, prompt)
+    if (!rates) row.netSavedCost = null
+    else if (row.netSavedCost !== null) row.netSavedCost -= costOfTokens({ input, output, cacheRead, cacheWrite }, rates)
   }
 }

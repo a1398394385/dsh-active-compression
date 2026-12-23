@@ -39,7 +39,21 @@ function unusedHook(): never {
 }
 
 function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverviewSnapshot {
+  const extra = { extraInput: 0, extraOutput: 0, extraCacheRead: 0, extraCacheWrite: 0 }
+  const savings = [
+    { ...extra, sessionId: 's1', timestamp: 1_700_000_000_000, promptDelta: 24_000, netSavedTokens: 960, netSavedCost: 3.5 },
+    { ...extra, sessionId: 's2', timestamp: 1_700_000_100_000, promptDelta: 12_380_000, netSavedTokens: 12_389_040, netSavedCost: null },
+  ]
+  if (overrides.rows?.some(row => row.sessionId === 's-many')) {
+    savings.push({ ...extra, sessionId: 's-many', timestamp: Date.now(), promptDelta: 12_000, netSavedTokens: 11_500, netSavedCost: -0.35 })
+  }
   return {
+    asOf: Date.now(),
+    cache: overrides.rows?.length === 0 ? [] : [{
+      sessionId: 's1', timestamp: 1_700_000_000_000, prompt: 2000, read: 1300,
+      steadyPrompt: 1000, steadyRead: 950, firstPrompt: 1000, firstRead: 350, firstInput: 650, firstCount: 1,
+    }],
+    savings: overrides.rows?.length === 0 ? [] : savings,
     writable: true,
     presets: [
       {
@@ -66,8 +80,7 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
       totalSavedTokens: 1_250_000,
       totalAvoidedTokens: 12_404_000,
       totalNetSavedTokens: 12_390_000,
-      totalNetSavedCost: 3.5,
-      pricedCompressions: 1,
+      totalNetSavedCost: null,
       totalCompressedBlocks: 12,
       averageSummaryTokens: 12_500,
       totalExtraInput: 300,
@@ -98,7 +111,6 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         tokensBefore: 18_000,
         tokensAfter: 6_000,
         savedTokens: 12_000,
-        avoidedTokens: 24_000,
         requestsAfter: 2,
         promptDropTokens: 500,
         prefixRetention: 0.8,
@@ -111,10 +123,7 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         extraCacheWrite: 0,
         summaryTokens: 450,
         protectedTokens: 12_400,
-        netSavedTokens: 960,
-        savedCost: 3.6,
-        capexCost: 0.1,
-        netSavedCost: 3.5,
+        callCost: 0.1,
         supersedesCount: 0,
       },
       {
@@ -132,7 +141,6 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         tokensBefore: 1_300_000,
         tokensAfter: 62_000,
         savedTokens: 1_238_000,
-        avoidedTokens: 12_380_000,
         requestsAfter: 10,
         promptDropTokens: null,
         prefixRetention: null,
@@ -144,10 +152,7 @@ function makeSnapshot(overrides: Partial<AccOverviewSnapshot> = {}): AccOverview
         extraCacheRead: 1_800,
         extraCacheWrite: 0,
         summaryTokens: 24_550,
-        netSavedTokens: 12_389_040,
-        savedCost: null,
-        capexCost: null,
-        netSavedCost: null,
+        callCost: null,
         supersedesCount: 1,
       },
     ],
@@ -307,8 +312,8 @@ describe('active-compression client settings & stats section', () => {
     // Aggregate cards recompute over the selected range; both fixtures are far in the past.
     expect(screen.getByText('12.40M')).toBeTruthy()
     expect(screen.getByText('12.39M')).toBeTruthy()
-    expect(screen.getAllByText('3.50￥')).toHaveLength(2)
-    expect(screen.getByText('saved 24.0K')).toBeTruthy()
+    expect(screen.queryByText('3.50￥')).toBeNull()
+    expect(screen.getByText('0.10￥')).toBeTruthy()
     expect(screen.getByText('80%')).toBeTruthy()
     const rangeSelect = screen.getByLabelText('Time range') as HTMLSelectElement
     fireEvent.change(rangeSelect, { target: { value: '24h' } })
@@ -394,7 +399,7 @@ describe('active-compression client settings & stats section', () => {
             summary: {
               totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
               totalSavedTokens: 0, totalAvoidedTokens: 0,
-              totalNetSavedTokens: 0, totalNetSavedCost: null, pricedCompressions: 0,
+              totalNetSavedTokens: 0, totalNetSavedCost: null,
               totalCompressedBlocks: 0, averageSummaryTokens: 0,
               totalExtraInput: 0, totalExtraOutput: 0, totalExtraCacheRead: 0, totalExtraCacheWrite: 0,
               totalPageFaults: 0, averageRequestsAfter: 0,
@@ -411,7 +416,7 @@ describe('active-compression client settings & stats section', () => {
           rows: [],
           summary: {
             totalCompressions: 0, strongCompressions: 0, forcedCompressions: 0,
-            totalSavedTokens: 0, totalNetSavedTokens: 0, totalNetSavedCost: null, pricedCompressions: 0,
+            totalSavedTokens: 0, totalNetSavedTokens: 0, totalNetSavedCost: null,
             totalCompressedBlocks: 0, averageSummaryTokens: 0,
           },
         }),
@@ -590,8 +595,6 @@ describe('active-compression client settings & stats section', () => {
       method: index === 0 ? ('strong' as const) : ('normal' as const),
       forced: index === 0,
       promptDropTokens: index === 0 ? null : 2_000,
-      netSavedTokens: index === 0 ? -500 : 3_000,
-      netSavedCost: index === 0 ? -0.35 : null,
       ...(index === 0 ? { archivedToolCount: 2, archivedRawBytes: 8_192, archivedTombBytes: 512 } : {}),
     }))
     let currentSnapshot = makeSnapshot({ rows: [...makeSnapshot().rows, ...extraRows] })

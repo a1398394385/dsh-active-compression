@@ -4,6 +4,7 @@
  * @module dsh-active-compression/client/AccSessionSection
  */
 
+import { summarizeAccRows } from '../summary.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -108,8 +109,6 @@ function HistoryEntry({
   const pct = reductionPercent(row)
   const saved = Math.max(0, row.savedTokens)
   const tombCount = Math.max(0, Math.round(row.archivedToolCount ?? 0))
-  const hasNetCost = typeof row.netSavedCost === 'number' && Number.isFinite(row.netSavedCost)
-  const isNegCost = isNegativeDisplayCost(row.netSavedCost, currency, usdExchangeRate)
 
   return (
     <div className={css.entry} data-acc-panel-entry={row.id} data-method={row.method}>
@@ -159,9 +158,9 @@ function HistoryEntry({
           <span>{`${t('panelMetaProtected')} ${formatPanelTokens(row.protectedTokens)} ${t('panelUnitToken')}`}</span>
         )}
         {row.pageFaults > 0 && <span>{t('panelMetaFaults', { n: row.pageFaults })}</span>}
-        {hasNetCost && (
-          <span className={isNegCost ? css.metaNegative : css.metaPositive}>
-            {t('panelMetaNetCost', { cost: formatSignedCost(row.netSavedCost, currency, usdExchangeRate) })}
+        {row.callCost !== null && (
+          <span>
+            {t('panelMetaCallCost', { cost: formatSignedCost(row.callCost, currency, usdExchangeRate) })}
           </span>
         )}
       </div>
@@ -209,7 +208,8 @@ export function AccSessionSection({
   if (!enabled) return null
 
   const sessionRows = rowsForSession(state.rows, sessionId)
-  if (sessionRows.length === 0) {
+  const savings = state.savings.filter(entry => entry.sessionId === sessionId)
+  if (sessionRows.length === 0 && savings.length === 0) {
     if (state.status === 'error') {
       return (
         <div className={css.root} data-acc-session-panel="">
@@ -226,8 +226,9 @@ export function AccSessionSection({
   }
 
   const summary = summarizePanelRows(sessionRows)
-  const negTokens = summary.netSavedTokens < 0
-  const negCost = isNegativeDisplayCost(summary.netSavedCost, state.currency, state.usdExchangeRate)
+  const ledger = summarizeAccRows(sessionRows, savings)
+  const negTokens = ledger.totalNetSavedTokens < 0
+  const negCost = isNegativeDisplayCost(ledger.totalNetSavedCost, state.currency, state.usdExchangeRate)
 
   const visibleRows = expanded ? sessionRows : sessionRows.slice(0, COLLAPSED_ROWS)
   const hiddenCount = sessionRows.length - visibleRows.length
@@ -239,25 +240,25 @@ export function AccSessionSection({
           <div className={css.heroMetric} title={t('panelHeroTokenHint')}>
             <span className={css.heroLabel}>{t('panelHeroTokenSave')}</span>
             <div className={`${css.heroValue} ${negTokens ? css.heroValueWarn : ''}`}>
-              {formatPanelTokens(summary.netSavedTokens)}
+              {formatPanelTokens(ledger.totalNetSavedTokens)}
               <small className={css.unit}>{t('panelUnitToken')}</small>
             </div>
           </div>
           <div
             className={css.heroMetric}
-            title={summary.netSavedCost === null ? t('panelHeroCostUnavailable') : t('panelHeroCostHint')}
+            title={ledger.totalNetSavedCost === null ? t('panelHeroCostUnavailable') : t('panelHeroCostHint')}
           >
             <span className={css.heroLabel}>{t('panelHeroCostSave')}</span>
             <div
               className={`${css.heroValue} ${
-                summary.netSavedCost === null
+                ledger.totalNetSavedCost === null
                   ? css.heroValueMuted
                   : negCost
                     ? css.heroValueWarn
                     : ''
               }`}
             >
-              {formatSignedCost(summary.netSavedCost, state.currency, state.usdExchangeRate)}
+              {formatSignedCost(ledger.totalNetSavedCost, state.currency, state.usdExchangeRate)}
             </div>
           </div>
         </div>

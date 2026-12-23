@@ -15,12 +15,13 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { summarizeAccRows } from '../summary.ts'
+import { RANGE_MS, summarizeAccRows } from '../summary.ts'
 import type { AccOverviewSnapshot } from '../types.ts'
 import { ACC_CONFIG_GROUPS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
 import type { AccConfigView } from './config-form.ts'
 import type { NS } from './locales.ts'
 import {
+  formatPercent,
   formatCompactTokens,
   formatSignedCompactTokens,
   formatSignedCost,
@@ -74,14 +75,6 @@ const intFormatter = new Intl.NumberFormat()
 /** 统计卡片与历史明细共用的时间范围。 */
 type RangeKey = 'all' | '24h' | '7d' | '30d' | '90d'
 
-const RANGE_MS: Record<RangeKey, number> = {
-  all: Number.POSITIVE_INFINITY,
-  '24h': 86_400_000,
-  '7d': 604_800_000,
-  '30d': 2_592_000_000,
-  '90d': 7_776_000_000,
-}
-
 const RANGE_OPTIONS: readonly RangeKey[] = ['all', '24h', '7d', '30d', '90d']
 
 const RANGE_LABELS: Record<RangeKey, 'rangeAll' | 'range24h' | 'range7d' | 'range30d' | 'range90d'> = {
@@ -94,10 +87,6 @@ const RANGE_LABELS: Record<RangeKey, 'rangeAll' | 'range24h' | 'range7d' | 'rang
 
 function formatTimestamp(timestamp: number): string {
   return new Date(timestamp).toLocaleString()
-}
-
-function formatPercent(value: number | null): string {
-  return value === null ? '–' : `${Math.round(value * 100)}%`
 }
 
 function formatCount(value: number | null): string {
@@ -255,12 +244,14 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
   useEffect(() => { void load() }, [load])
 
   const snapshot = state.snapshot
+  const cutoff = (snapshot?.asOf ?? 0) - RANGE_MS[range]
   const rangeRows = useMemo(() => {
     if (snapshot === null) return []
-    const cutoff = Date.now() - RANGE_MS[range]
     return snapshot.rows.filter(row => row.timestamp >= cutoff)
-  }, [snapshot, range])
-  const summary = useMemo(() => summarizeAccRows(rangeRows), [rangeRows])
+  }, [snapshot, cutoff])
+  const summary = useMemo(() => summarizeAccRows(
+    rangeRows, snapshot?.savings.filter(entry => entry.timestamp >= cutoff) ?? [],
+  ), [rangeRows, snapshot, cutoff])
   const models = useMemo(
     () => [...new Set(rangeRows.map(row => row.model))].sort(),
     [rangeRows],
@@ -412,7 +403,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                 <span className={css.statLabel}>{t('statTotalSaved')}</span>
               </div>
               <div className={css.stat}>
-                <span className={css.statValue}>{formatCompactTokens(summary.totalAvoidedTokens)}</span>
+                <span className={css.statValue}>{formatSignedCompactTokens(summary.totalAvoidedTokens)}</span>
                 <span className={css.statLabel}>{t('statTotalAvoided')}</span>
               </div>
               <div className={css.stat}>
@@ -490,7 +481,6 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                       <span className={css.historyNum}>
                         {`${row.compressedCount} / ${row.keptCount} · ${formatCompactTokens(row.tokensBefore)} → ${formatCompactTokens(row.tokensAfter)}`}
                       </span>
-                      <span className={css.historyAvoided}>{t('tagAvoided', { tokens: formatCompactTokens(row.avoidedTokens) })}</span>
                     </span>
                     <span className={css.historyMetrics}>
                       <Metric label={t('metricSummary')} value={formatCompactTokens(row.summaryTokens)} />
@@ -500,8 +490,8 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                       <Metric label={t('metricRetention')} value={formatPercent(row.prefixRetention)} />
                       <Metric label={t('metricPageFaults')} value={intFormatter.format(row.pageFaults)} />
                       <Metric
-                        label={t('metricNetSavedCost')}
-                        value={formatSignedCost(row.netSavedCost, displayCurrency, displayExchangeRate)}
+                        label={t('metricCallCost')}
+                        value={formatSignedCost(row.callCost, displayCurrency, displayExchangeRate)}
                       />
                     </span>
                     <span className={css.historyMetrics}>

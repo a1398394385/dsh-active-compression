@@ -14,7 +14,7 @@ import { pricing } from '../src/measure.ts'
 import { ACC_COMPRESS_RECORD_TYPE } from '../src/projection.ts'
 import { ACC_ARCHIVE_PROMPT_ADDENDUM, ACC_CONTEXT_BUDGET_PROMPT } from '../src/prompt.ts'
 import { accFoldProjectionDefinition } from '../src/rebuild.ts'
-import { extractSessionAccRows } from '../src/stats.ts'
+import { extractSessionAccStats } from '../src/stats.ts'
 import { STUB_RESULT_TEXT, blockId, planWrites, type AccWritePlan } from '../src/surface-writes.ts'
 import { createSession, foldOf, mountAcc, viewOf, writeSystem, writeTurn } from './support.ts'
 
@@ -231,7 +231,7 @@ describe('lossless tool archive & recall', () => {
     const summaryText = summary?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
     expect(summaryText).not.toContain('<acc-archives>')
 
-    const rows = extractSessionAccRows(session.header, await session.readEvents())
+    const { rows } = extractSessionAccStats(session.header, await session.readEvents())
     expect(rows).toHaveLength(1)
     expect(rows[0]?.archivedToolCount).toBe(1)
     expect(rows[0]?.archivedRawBytes).toBe(Buffer.byteLength(large, 'utf8'))

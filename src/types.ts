@@ -56,10 +56,6 @@ export interface AccCompressionStatRow {
   tokensAfter: number
   /** 单次压缩净释放的估算 token（`Math.max(0, tokensBefore - tokensAfter)`）。 */
   savedTokens: number
-  /**
-   * 按底座自动压缩锯齿波基线修正后的避免重送 token（未超过基线阈值时等于 `savedTokens * requestsAfter`）。
-   */
-  avoidedTokens: number
   /** 压缩记录之后同会话内发生的 assistant 请求数（含未成功的样本）。 */
   requestsAfter: number
   /** 压缩后首个成功请求的 prompt 相对压缩请求下降的 token；无法比较时为 `null`。 */
@@ -72,29 +68,20 @@ export interface AccCompressionStatRow {
   statusTokens: number | null
   /** 自上次压缩以来注入的提示条数；旧记录没有该字段时为 `null`。 */
   hints: number | null
-  /** 压缩相关调用（`context_status`、`compress_context` 及其触发的请求）的已缓存输入 token。 */
+  /** 本压缩周期内 `context_status` / `compress_context` 请求（含未落盘的 compress 尝试）的已缓存输入 token；不含普通对话轮次。 */
   extraCacheRead: number
-  /** 压缩相关调用的缓存写 token。 */
+  /** 上述压缩相关请求的缓存写 token。 */
   extraCacheWrite: number
-  /** 压缩相关调用的未缓存输入 token。 */
+  /** 上述压缩相关请求的未缓存输入 token。 */
   extraInput: number
-  /** 压缩相关调用的输出 token。 */
+  /** 上述压缩相关请求的输出 token。 */
   extraOutput: number
   /** 本次生成的摘要文本估算 token。 */
   summaryTokens: number
   /** 压缩时刻尾部保护区占用的估算 token；旧记录缺省。 */
   protectedTokens?: number
-  /**
-   * 净避免消耗的 token：基于底座自动压缩锯齿波反事实基线按周期分摊后的免除输入 token，
-   * 扣除本次压缩额外输出与独立 `context_status` 轮次消耗（无后续请求或刚跨过基线重置时可为负）。
-   */
-  netSavedTokens: number
-  /** 按 `model-price-table` 逐请求计算的反事实毛节省金额（含免除的底座压缩开销，人民币元）；未实测或无定价时为 `null`。 */
-  savedCost: number | null
-  /** 压缩额外花费（首轮重建缓存溢价税 + 压缩输出费 + 独立状态调用费，人民币元）；无定价或未实测时为 `null`。 */
-  capexCost: number | null
-  /** 净节省金额（人民币元 = `savedCost - capexCost`）；无定价或未实测时为 `null`。 */
-  netSavedCost: number | null
+  /** 本周期状态查询与压缩调用的整轮费用（元），不含后续普通请求。 */
+  callCost: number | null
   /** 本次折叠前可选墓碑归档的工具结果数量；未启用或旧记录缺省。 */
   archivedToolCount?: number
   /** 被归档工具结果的原始 UTF-8 字节数。 */
@@ -103,6 +90,33 @@ export interface AccCompressionStatRow {
   archivedTombBytes?: number
   /** `strong` 模式替换掉的旧摘要节点数量。 */
   supersedesCount: number
+}
+
+/** 保留分子和分母，跨会话或时间段合并时按输入量加权。 */
+export interface AccCacheBucket {
+  sessionId: string
+  timestamp: number
+  prompt: number
+  read: number
+  steadyPrompt: number
+  steadyRead: number
+  firstPrompt: number
+  firstRead: number
+  firstInput: number
+  firstCount: number
+}
+
+/** 每个会话按统计时间范围的边界分段，跨段保留原生线水位。 */
+export interface AccSavings {
+  sessionId: string
+  timestamp: number
+  promptDelta: number
+  netSavedTokens: number
+  netSavedCost: number | null
+  extraInput: number
+  extraOutput: number
+  extraCacheRead: number
+  extraCacheWrite: number
 }
 
 /** 基于已有 `acc/compress` 事件汇总的总览指标。 */
@@ -115,14 +129,12 @@ export interface AccStatsSummary {
   forcedCompressions: number
   /** 累计净释放估算 token 之和。 */
   totalSavedTokens: number
-  /** 累计避免 token（每条记录 `avoidedTokens` 之和）。 */
+  /** 普通请求的原生输入量减去实际输入量，允许为负。 */
   totalAvoidedTokens: number
-  /** 累计净避免消耗 token（每条记录 `netSavedTokens` 之和）。 */
+  /** 原生线与实际线的总用量差，含两侧压缩调用。 */
   totalNetSavedTokens: number
-  /** 累计预估净节省金额（人民币元）；无任何可计价记录时为 `null`。 */
+  /** 累计预估净节省金额（人民币元）；任一相关请求无法计价或没有数据时为 `null`。 */
   totalNetSavedCost: number | null
-  /** 已成功匹配定价并参与净节省统计的压缩次数。 */
-  pricedCompressions: number
   /** 累计折叠块数量之和。 */
   totalCompressedBlocks: number
   /** 单次摘要平均估算 token（无记录时为 0）。 */
@@ -151,6 +163,9 @@ export interface AccOverviewSnapshot {
   allPresetsAccReady: boolean
   /** 全量 `acc/compress` 统计汇总。 */
   summary: AccStatsSummary
+  cache: AccCacheBucket[]
+  savings: AccSavings[]
+  asOf: number
   /** 按时间倒序排列的压缩记录明细。 */
   rows: readonly AccCompressionStatRow[]
   /** 当前配置决定的费用展示货币；金额本体始终以 RMB 传输。 */
@@ -171,18 +186,4 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       message: string
     }
   }
-}
-
-/** 保留分子和分母，跨会话或时间段合并时按输入量加权。 */
-export interface AccCacheBucket {
-  sessionId: string
-  timestamp: number
-  prompt: number
-  read: number
-  steadyPrompt: number
-  steadyRead: number
-  firstPrompt: number
-  firstRead: number
-  firstInput: number
-  firstCount: number
 }

@@ -6,7 +6,7 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ContextPressureProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AccCompressionStatRow, AccOverviewSnapshot } from '../types.ts'
+import type { AccCompressionStatRow, AccOverviewSnapshot, AccSavings, AccCacheBucket } from '../types.ts'
 
 /** 后台共享缓存轮询间隔（毫秒）。 */
 const BACKGROUND_REFRESH_MS = 10_000
@@ -17,6 +17,8 @@ const RETRY_REFRESH_MS = 2_000
 export interface AccPanelFeedState {
   readonly status: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
   readonly refreshing: boolean
+  readonly cache: readonly AccCacheBucket[]
+  readonly savings: readonly AccSavings[]
   readonly rows: readonly AccCompressionStatRow[]
   readonly currency: 'CNY' | 'USD'
   readonly usdExchangeRate: number
@@ -37,9 +39,6 @@ export interface AccPanelSummary {
   readonly strong: number
   readonly forced: number
   readonly averageSummaryTokens: number
-  readonly netSavedTokens: number
-  readonly netSavedCost: number | null
-  readonly pricedCount: number
   readonly archivedTools: number
   readonly archivedRawBytes: number
   readonly archivedTombBytes: number
@@ -157,9 +156,6 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
   let strong = 0
   let forced = 0
   let summaryTokens = 0
-  let netSavedTokens = 0
-  let netSavedCostSum = 0
-  let pricedCount = 0
   let archivedTools = 0
   let archivedRawBytes = 0
   let archivedTombBytes = 0
@@ -169,15 +165,6 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
     else normal += 1
     if (row.forced) forced += 1
     summaryTokens += Math.max(0, row.summaryTokens)
-    const rowNetTokens = typeof row.netSavedTokens === 'number' && Number.isFinite(row.netSavedTokens)
-      ? row.netSavedTokens
-      : (hasMeasuredDrop(row) ? Math.max(0, row.promptDropTokens) : Math.max(0, row.savedTokens))
-        * Math.max(0, row.requestsAfter)
-    netSavedTokens += rowNetTokens
-    if (typeof row.netSavedCost === 'number' && Number.isFinite(row.netSavedCost)) {
-      pricedCount += 1
-      netSavedCostSum += row.netSavedCost
-    }
     archivedTools += Math.max(0, Math.round(row.archivedToolCount ?? 0))
     archivedRawBytes += Math.max(0, row.archivedRawBytes ?? 0)
     archivedTombBytes += Math.max(0, row.archivedTombBytes ?? 0)
@@ -189,9 +176,6 @@ export function summarizePanelRows(rows: readonly AccCompressionStatRow[]): AccP
     strong,
     forced,
     averageSummaryTokens: rows.length === 0 ? 0 : Math.round(summaryTokens / rows.length),
-    netSavedTokens,
-    netSavedCost: pricedCount === 0 ? null : netSavedCostSum,
-    pricedCount,
     archivedTools,
     archivedRawBytes,
     archivedTombBytes,
@@ -215,6 +199,8 @@ export function createAccPanelFeed(): AccPanelFeed {
   const store = createSnapshotStore<AccPanelFeedState>({
     status: 'idle',
     refreshing: false,
+    cache: [],
+    savings: [],
     rows: [],
     currency: 'CNY',
     usdExchangeRate: 7,
@@ -294,6 +280,8 @@ export function createAccPanelFeed(): AccPanelFeed {
         store.set({
           status: 'ready',
           refreshing: false,
+          cache: result.value.cache,
+          savings: result.value.savings,
           rows: result.value.rows,
           currency: result.value.currency ?? 'CNY',
           usdExchangeRate: result.value.usdExchangeRate ?? 7,
@@ -334,6 +322,8 @@ export function createAccPanelFeed(): AccPanelFeed {
         store.set({
           status: 'unavailable',
           refreshing: false,
+          cache: [],
+          savings: [],
           rows: [],
           currency: 'CNY',
           usdExchangeRate: 7,

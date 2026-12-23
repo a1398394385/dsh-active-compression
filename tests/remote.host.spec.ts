@@ -80,6 +80,12 @@ describe('AccCompactionRemote', () => {
     // Verify both generated Typert Zod codecs accept and preserve every snapshot field without stripping.
     const sampleWithRow = {
       ...usOverview,
+      cache: [{
+        sessionId: 's1', timestamp: 1_700_000_000_000, prompt: 2000, read: 1300,
+        steadyPrompt: 1000, steadyRead: 950, firstPrompt: 1000, firstRead: 350, firstInput: 650, firstCount: 1,
+      }],
+      savings: [{ sessionId: 's1', timestamp: 1000, promptDelta: 14000, netSavedTokens: 12980,
+        netSavedCost: 0.019, extraInput: 100, extraOutput: 20, extraCacheRead: 900, extraCacheWrite: 0 }],
       rows: [
         {
           id: 's1:5',
@@ -96,7 +102,6 @@ describe('AccCompactionRemote', () => {
           tokensBefore: 10_000,
           tokensAfter: 3_000,
           savedTokens: 7_000,
-          avoidedTokens: 14_000,
           requestsAfter: 2,
           promptDropTokens: 6_500,
           prefixRetention: 0.99,
@@ -108,10 +113,7 @@ describe('AccCompactionRemote', () => {
           extraCacheRead: 900,
           extraCacheWrite: 0,
           summaryTokens: 300,
-          netSavedTokens: 12_980,
-          savedCost: 0.02,
-          capexCost: 0.001,
-          netSavedCost: 0.019,
+          callCost: 0.001,
           archivedToolCount: 1,
           archivedRawBytes: 2_048,
           archivedTombBytes: 256,
@@ -126,6 +128,8 @@ describe('AccCompactionRemote', () => {
       const parsed = codec.safeParse(sampleWithRow)
       expect(parsed.success).toBe(true)
       expect(parsed.data).toMatchObject({
+        cache: sampleWithRow.cache,
+        savings: sampleWithRow.savings,
         currency: 'USD',
         usdExchangeRate: 7.1,
         pricingAvailable: true,
@@ -133,8 +137,7 @@ describe('AccCompactionRemote', () => {
       })
       const parsedRow = (parsed.data as { rows: Record<string, unknown>[] }).rows[0]!
       expect(parsedRow).toMatchObject({
-        netSavedTokens: 12_980,
-        netSavedCost: 0.019,
+        callCost: 0.001,
         archivedToolCount: 1,
       })
     }

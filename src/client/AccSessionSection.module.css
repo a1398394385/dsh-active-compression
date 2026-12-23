@@ -368,16 +368,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.metaPositive {
-  color: var(--acc-positive);
-  font-weight: 500;
-}
-
-.metaNegative {
-  color: #e8777f;
-  font-weight: 500;
-}
-
 .foldBtn {
   align-self: flex-start;
   padding: 2px 6px;

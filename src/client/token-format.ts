@@ -62,3 +62,7 @@ export function isNegativeDisplayCost(
   const converted = currency === 'USD' ? costRmb / rate : costRmb
   return converted <= -0.005
 }
+
+export function formatPercent(value: number | null): string {
+  return value === null ? '–' : `${Math.round(value * 100)}%`
+}

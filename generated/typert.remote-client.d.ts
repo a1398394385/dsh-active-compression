@@ -7,7 +7,7 @@ import type {
 import type { AccOverviewSnapshot } from 'dsh-active-compression/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
-  interface TypertRemoteNamespace$616370436f6d70616374696f6e {
+  interface TypertRemoteNamespace$616374697665436f6d7072657373696f6e {
     overview: (signal?: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>
     setPresetsAccEnabled: (enabled: boolean, entryId: string, signal?: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>
   }
@@ -16,7 +16,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'activeCompression/setPresetsAccEnabled': (enabled: boolean, entryId: string, signal?: AbortSignal) => Promise<RemoteResult<AccOverviewSnapshot>>
   }
   interface TypertRemoteNamespaceMap {
-    'activeCompression': TypertRemoteNamespace$616370436f6d70616374696f6e
+    'activeCompression': TypertRemoteNamespace$616374697665436f6d7072657373696f6e
   }
 }
 

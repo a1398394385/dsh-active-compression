@@ -1,12 +1,4 @@
-/**
- * 从持久化会话与内存活跃会话汇总 `acc/compress` 决策及其请求用量指标。
- *
- * 支出归因取实测开销（`context_status`、`compress_context` 及其触发的缓存重建）；
- * 收益通过 `stats-baseline` 仿真「关闭 ACC、按底座策略自动压缩」的锯齿波基线，
- * 扣除底座重置影响并按周期比例分摊至各次压缩记录。
- * @module
- */
-
+/** 按会话比较 ACC 实际用量和底座原生用量，压缩记录只展示本次观测值。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import type {} from '@deepseek-ai/dsh-compaction/types'
@@ -21,13 +13,11 @@ import {
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { costOfTokens, type PricingLookup } from './pricing.ts'
 import {
-  attributeBaselineSavings,
-  type BaselineAccRecord,
+  simulateSession,
   type BaselineCompactionPolicy,
-  type BaselineUsageSample,
 } from './stats-baseline.ts'
 import { rangeBucket, summarizeAccRows } from './summary.ts'
-import type { AccCompressionStatRow, AccStatsSummary, AccCacheBucket } from './types.ts'
+import type { AccCompressionStatRow, AccStatsSummary, AccSavings, AccCacheBucket } from './types.ts'
 
 export { summarizeAccRows } from './summary.ts'
 
@@ -78,7 +68,7 @@ interface UsageCall {
 
 /** 统计抽取的可选附加策略（主要在 Host 上下文注入底座压缩阈值）。 */
 export interface ExtractAccStatsOptions {
-  readonly cache?: AccCacheBucket[]
+  readonly asOf?: number
   readonly baselinePolicy?: BaselineCompactionPolicy | undefined
 }
 
@@ -175,10 +165,6 @@ function sameRoute(a: UsageSample, b: UsageSample): boolean {
   return a.provider === b.provider && a.model === b.model
 }
 
-function firstAfter(usage: readonly UsageSample[], seq: number): UsageSample | undefined {
-  return usage.find(sample => sample.seq > seq)
-}
-
 /** 压缩记录之前最近一次发出指定工具的请求。 */
 function lastCalling(usage: readonly UsageSample[], seq: number, tool: string): UsageSample | undefined {
   for (let index = usage.length - 1; index >= 0; index -= 1) {
@@ -197,7 +183,7 @@ function sessionCache(
   sessionId: string,
   usage: readonly UsageSample[],
   records: readonly CompressRecord[],
-  summaries: readonly number[],
+  summaries: readonly SessionEvent<'compaction/summary'>[],
   asOf: number,
 ) {
   const buckets = new Map<number, AccCacheBucket>()
@@ -221,9 +207,9 @@ function sessionCache(
 
     // 连续改写共享同一次首轮请求，不能重复计算未缓存输入。
     const afterAcc = acc < records.length && records[acc]!.seq < sample.seq
-    const afterNative = native < summaries.length && summaries[native]! < sample.seq
+    const afterNative = native < summaries.length && summaries[native]!.seq < sample.seq
     while (acc < records.length && records[acc]!.seq < sample.seq) acc++
-    while (native < summaries.length && summaries[native]! < sample.seq) native++
+    while (native < summaries.length && summaries[native]!.seq < sample.seq) native++
     if (afterAcc) {
       bucket.firstPrompt += sample.promptTokens
       bucket.firstRead += sample.cacheRead
@@ -282,77 +268,23 @@ function countPageFaults(
   return faults.size
 }
 
-function isStandaloneStatusSample(
-  statusAnchor: UsageSample | undefined,
-  compressAnchor: UsageSample | undefined,
-): statusAnchor is UsageSample {
-  if (statusAnchor === undefined || statusAnchor.seq === compressAnchor?.seq) return false
-  const toolCalls = statusAnchor.calls.filter(call => call.name !== 'run_code')
-  return toolCalls.length === 1 && toolCalls[0]?.name === STATUS_TOOL
-}
-
-interface IntrinsicCapexResult {
-  readonly capexCost: number | null
-  readonly costEligible: boolean
-}
-
-function evaluateIntrinsicCapex(
-  pricing: PricingLookup | undefined,
-  promptDropTokens: number | null,
-  compressAnchor: UsageSample | undefined,
-  firstValidAfter: UsageSample | undefined,
-  standaloneStatus: UsageSample | undefined,
-): IntrinsicCapexResult {
-  if (
-    pricing === undefined
-    || promptDropTokens === null
-    || compressAnchor === undefined
-    || !compressAnchor.valid
-    || firstValidAfter === undefined
-  ) {
-    return { capexCost: null, costEligible: false }
-  }
-  const rComp = pricing.rateFor(compressAnchor.model, compressAnchor.time, compressAnchor.promptTokens)
-  const rAfter = pricing.rateFor(firstValidAfter.model, firstValidAfter.time, firstValidAfter.promptTokens)
-  const rStat = standaloneStatus === undefined
-    ? undefined
-    : pricing.rateFor(standaloneStatus.model, standaloneStatus.time, standaloneStatus.promptTokens)
-  if (rComp === undefined || rAfter === undefined || (standaloneStatus !== undefined && rStat === undefined)) {
-    return { capexCost: null, costEligible: false }
-  }
-
-  const rebuildTax = (
-    firstValidAfter.input * Math.max(0, rAfter.inputPerMillion - rAfter.cacheReadPerMillion)
-    + firstValidAfter.cacheWrite * Math.max(0, rAfter.cacheWritePerMillion - rAfter.cacheReadPerMillion)
-  ) / 1_000_000
-  const compressOutputCost = (compressAnchor.output * rComp.outputPerMillion) / 1_000_000
-  const standaloneStatusCost = standaloneStatus === undefined || rStat === undefined
-    ? 0
-    : costOfTokens(standaloneStatus, rStat)
-  return {
-    capexCost: rebuildTax + compressOutputCost + standaloneStatusCost,
-    costEligible: true,
-  }
-}
-
 /**
- * 从单个会话的有序事件列表抽取全部 `acc/compress` 统计行，并通过底座自动压缩基线
- * 修正多轮重复累计带来的高估。
+ * 从有序事件分别提取压缩明细和会话账目。
  * @param header - 会话头信息。
  * @param events - 按 `seq` 递增的会话事件。
  * @param pricing - 可选模型定价查询器；提供时同时计算 RMB 节省与投入成本。
  * @param options - 可选基线策略配置。
- * @returns 该会话内所有 ACC 压缩记录。
+ * @returns 该会话内的压缩明细和分时段账目。
  */
-export function extractSessionAccRows(
+export function extractSessionAccStats(
   header: SessionHeader,
   events: readonly SessionEvent[],
   pricing?: PricingLookup,
   options: ExtractAccStatsOptions = {},
-): AccCompressionStatRow[] {
+): { rows: AccCompressionStatRow[]; savings: AccSavings[]; cache: AccCacheBucket[] } {
   const usage: UsageSample[] = []
   const records: CompressRecord[] = []
-  const realBaseSeqs: number[] = []
+  const summaries: SessionEvent<'compaction/summary'>[] = []
   const callPaths = new Map<string, UsageCall>()
   const resultCalls = new Map<number, string>()
   /** PTC 的根调用 id → 发起它的 assistant 消息；子调用没有自己的 usage。 */
@@ -388,7 +320,7 @@ export function extractSessionAccRows(
     }
 
     if (event.type === 'compaction/summary') {
-      realBaseSeqs.push(event.seq)
+      summaries.push(event)
       continue
     }
 
@@ -454,78 +386,66 @@ export function extractSessionAccRows(
     })
   }
 
-  const { steady, cache } = sessionCache(header.id, usage, records, realBaseSeqs, Date.now())
-  options.cache?.push(...cache)
-
-  interface PreliminaryRecord {
-    readonly record: CompressRecord
-    readonly compressedTokens: number
-    readonly requestsAfter: number
-    readonly promptDropTokens: number | null
-    readonly extraInput: number
-    readonly extraOutput: number
-    readonly extraCacheRead: number
-    readonly extraCacheWrite: number
-    readonly extraTokensSpent: number
-    readonly capex: IntrinsicCapexResult
-    readonly prefixRetention: number | null
-    readonly pageFaults: number
-    readonly baseline: BaselineAccRecord
-  }
-
-  const preliminary: PreliminaryRecord[] = records.map((record, index) => {
+  const isAccCall = (sample: UsageSample) =>
+    sample.calls.some(call => call.name === STATUS_TOOL || call.name === COMPRESS_TOOL)
+  if (!records.length && !usage.some(isAccCall)) return { rows: [], savings: [], cache: [] }
+  const asOf = options.asOf ?? Date.now()
+  const { cache, steady } = sessionCache(header.id, usage, records, summaries, asOf)
+  const drops: { seq: number; tokens: number }[] = []
+  const rows = records.map((record, index): AccCompressionStatRow => {
     const next = records[index + 1]
     const nextSeq = next === undefined ? Number.POSITIVE_INFINITY : next.seq
-    const compressedTokens = Math.max(0, record.data.tokensBefore - record.data.tokensAfter)
+    const previousRecordSeq = index === 0 ? Number.NEGATIVE_INFINITY : records[index - 1]!.seq
+    const projectedDrop = record.data.tokensBefore - record.data.tokensAfter
+    const compressedTokens = Math.max(0, projectedDrop)
     const requestsAfter = usage.filter(sample => sample.seq > record.seq).length
 
-    const statusAnchor = lastCalling(usage, record.seq, STATUS_TOOL)
     // 只有旧日志允许回溯。明确缺失的锚点不能借用之前的失败请求。
     const decision = record.data.decision
     const compressAnchor = decision === undefined
       ? lastCalling(usage, record.seq, COMPRESS_TOOL)
       : usage.find(sample => sample.seq === decision.anchorSeq && sample.seq < record.seq && sample.valid)
-    const extra = new Set<UsageSample>()
-    for (const anchor of [statusAnchor, compressAnchor]) {
-      if (anchor === undefined) continue
-      extra.add(anchor)
-      const follow = firstAfter(usage, anchor.seq)
-      if (follow !== undefined) extra.add(follow)
-    }
+
+    // 成本只取上一次压缩落盘后、本次压缩落盘前的 status / compress 轮次（含失败未落盘的 compress 尝试）。
+    // 不跨周期借旧 status，也不把压缩前后的普通对话轮次算进来。
+    const costSamples = usage.filter(sample =>
+      sample.seq > previousRecordSeq
+      && sample.seq < record.seq
+      && isAccCall(sample),
+    )
+    let callCost: number | null = costSamples.length ? 0 : null
     let extraInput = 0
     let extraOutput = 0
     let extraCacheRead = 0
     let extraCacheWrite = 0
-    for (const sample of extra) {
+    for (const sample of costSamples) {
       extraInput += sample.input
       extraOutput += sample.output
       extraCacheRead += sample.cacheRead
       extraCacheWrite += sample.cacheWrite
+      const price = pricing?.rateFor(sample.model, sample.time, sample.promptTokens)
+      if (!price) callCost = null
+      else if (callCost !== null) callCost += costOfTokens(sample, price)
     }
 
     const firstValidAfter = usage.find(sample => sample.seq > record.seq && sample.valid)
     let promptDropTokens: number | null = null
     if (
       compressAnchor !== undefined
+      && compressAnchor.seq > previousRecordSeq
       && compressAnchor.valid
       && firstValidAfter !== undefined
+      && firstValidAfter.seq < nextSeq
+      && !summaries.some(event => event.seq > record.seq && event.seq < firstValidAfter.seq)
       && sameRoute(compressAnchor, firstValidAfter)
     ) {
       promptDropTokens = Math.max(0, compressAnchor.promptTokens - firstValidAfter.promptTokens)
     }
 
-    const standaloneStatus = isStandaloneStatusSample(statusAnchor, compressAnchor) ? statusAnchor : undefined
-    const standaloneStatusTokens = standaloneStatus === undefined
-      ? 0
-      : standaloneStatus.input + standaloneStatus.output + standaloneStatus.cacheRead + standaloneStatus.cacheWrite
-    const extraTokensSpent = (compressAnchor?.output ?? 0) + standaloneStatusTokens
-    const capex = evaluateIntrinsicCapex(
-      pricing,
-      promptDropTokens,
-      compressAnchor,
-      firstValidAfter,
-      standaloneStatus,
-    )
+    // 同口径时保留压缩到下次请求之间的自然增长，旧记录优先采用实测降幅。
+    const tokens = compressAnchor?.promptTokens === record.data.tokensBefore && compressAnchor.seq > previousRecordSeq
+      ? projectedDrop : promptDropTokens ?? projectedDrop
+    drops.push({ seq: record.seq, tokens })
 
     const rates: number[] = []
     for (const sample of usage) {
@@ -534,64 +454,6 @@ export function extractSessionAccRows(
       const rate = steady.get(sample.seq)
       if (rate !== undefined) rates.push(rate)
     }
-
-    return {
-      record,
-      compressedTokens,
-      requestsAfter,
-      promptDropTokens,
-      extraInput,
-      extraOutput,
-      extraCacheRead,
-      extraCacheWrite,
-      extraTokensSpent,
-      capex,
-      prefixRetention: rates.length === 0 ? null : rates.reduce((sum, rate) => sum + rate, 0) / rates.length,
-      pageFaults: countPageFaults(record, nextSeq, usage, resultCalls, callPaths),
-      baseline: {
-        index,
-        seq: record.seq,
-        tokenDropBasis: promptDropTokens ?? compressedTokens,
-        costEligible: capex.costEligible,
-        rebuildTurnSeq: firstValidAfter?.seq,
-      },
-    }
-  })
-
-  const validUsage: BaselineUsageSample[] = usage
-    .filter(sample => sample.valid)
-    .map(sample => ({
-      seq: sample.seq,
-      time: sample.time,
-      provider: sample.provider,
-      model: sample.model,
-      input: sample.input,
-      output: sample.output,
-      cacheRead: sample.cacheRead,
-      cacheWrite: sample.cacheWrite,
-      promptTokens: sample.promptTokens,
-      contextWindow: sample.contextWindow,
-      maxTokens: sample.maxTokens,
-    }))
-
-  const baseline = attributeBaselineSavings(
-    validUsage,
-    preliminary.map(item => item.baseline),
-    realBaseSeqs,
-    pricing,
-    options.baselinePolicy,
-  )
-
-  return preliminary.map((item, index) => {
-    const { record } = item
-    const attributedTokens = baseline.avoidedPromptTokensByRecord[index] ?? 0
-    const survivalRatio = baseline.avoidedSurvivalRatioByRecord[index] ?? 1
-    const rawAvoided = item.compressedTokens * item.requestsAfter
-    const avoidedTokens = Math.max(0, Math.round(rawAvoided * survivalRatio))
-    const netSavedTokens = Math.round(attributedTokens) - item.extraTokensSpent
-    const savedCost = baseline.savedCostByRecord[index] ?? null
-    const capexCost = item.capex.capexCost
-    const netSavedCost = savedCost !== null && capexCost !== null ? savedCost - capexCost : null
 
     return {
       id: `${header.id}:${record.seq}`,
@@ -609,30 +471,31 @@ export function extractSessionAccRows(
       keptCount: record.data.keepSeqs.length,
       tokensBefore: record.data.tokensBefore,
       tokensAfter: record.data.tokensAfter,
-      savedTokens: item.compressedTokens,
-      avoidedTokens,
-      requestsAfter: item.requestsAfter,
-      promptDropTokens: item.promptDropTokens,
-      prefixRetention: item.prefixRetention,
-      pageFaults: item.pageFaults,
+      savedTokens: compressedTokens,
+      requestsAfter,
+      promptDropTokens,
+      prefixRetention: rates.length === 0 ? null : rates.reduce((sum, rate) => sum + rate, 0) / rates.length,
+      pageFaults: countPageFaults(record, nextSeq, usage, resultCalls, callPaths),
       statusTokens: record.data.statusTokens ?? null,
       hints: record.data.hints ?? null,
-      extraInput: item.extraInput,
-      extraOutput: item.extraOutput,
-      extraCacheRead: item.extraCacheRead,
-      extraCacheWrite: item.extraCacheWrite,
+      extraInput,
+      extraOutput,
+      extraCacheRead,
+      extraCacheWrite,
       summaryTokens: record.data.summaryTokens,
       ...(record.data.protectedTokens === undefined ? {} : { protectedTokens: record.data.protectedTokens }),
-      netSavedTokens,
-      savedCost,
-      capexCost,
-      netSavedCost,
+      callCost,
       ...(record.data.archivedToolCount === undefined ? {} : { archivedToolCount: record.data.archivedToolCount }),
       ...(record.data.archivedRawBytes === undefined ? {} : { archivedRawBytes: record.data.archivedRawBytes }),
       ...(record.data.archivedTombBytes === undefined ? {} : { archivedTombBytes: record.data.archivedTombBytes }),
       supersedesCount: record.data.supersedes.length,
     }
   })
+  const savings = simulateSession(
+    header.id, usage.map(sample => ({ ...sample, accCall: isAccCall(sample) })),
+    drops, summaries, pricing, options.baselinePolicy, asOf,
+  )
+  return { rows, savings, cache }
 }
 
 function readHostBaselinePolicy(ctx: Context): BaselineCompactionPolicy | undefined {
@@ -657,14 +520,21 @@ export async function collectAccStats(
   ctx: Context,
   signal?: AbortSignal,
   pricing?: PricingLookup,
-): Promise<{ summary: AccStatsSummary; rows: AccCompressionStatRow[] }> {
+): Promise<{ summary: AccStatsSummary; cache: AccCacheBucket[]; savings: AccSavings[]; asOf: number; rows: AccCompressionStatRow[] }> {
   const liveById = new Map<SessionId, Session>()
   for (const session of ctx.sessions.list()) liveById.set(session.id, session)
 
   const baselinePolicy = readHostBaselinePolicy(ctx)
-  const extractOptions: ExtractAccStatsOptions = baselinePolicy === undefined ? {} : { baselinePolicy }
-
+  const asOf = Date.now()
+  const cache: AccCacheBucket[] = []
+  const savings: AccSavings[] = []
   const rows: AccCompressionStatRow[] = []
+  function appendSession(header: SessionHeader, events: readonly SessionEvent[]): void {
+    const stats = extractSessionAccStats(header, events, pricing, { baselinePolicy, asOf })
+    rows.push(...stats.rows)
+    savings.push(...stats.savings)
+    cache.push(...stats.cache)
+  }
   const seenIds = new Set<SessionId>()
   const persistence = ctx.get('sessionPersistence')
 
@@ -678,13 +548,13 @@ export async function collectAccStats(
       const live = liveById.get(sessionId)
       if (live !== undefined) {
         // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-        rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing, extractOptions))
+        appendSession(live.header, live.snapshotEvents())
         continue
       }
       try {
         await using handle = await persistence.open(sessionId, 'read', options)
         const slice = await handle.read(0, undefined, options)
-        rows.push(...extractSessionAccRows(handle.header, slice.events, pricing, extractOptions))
+        appendSession(handle.header, slice.events)
       } catch (error: unknown) {
         if (signal?.aborted) throw error
         const message = error instanceof Error ? error.message : String(error)
@@ -696,9 +566,9 @@ export async function collectAccStats(
   for (const [id, live] of liveById) {
     if (seenIds.has(id)) continue
     // oxlint-disable-next-line typescript/no-deprecated -- Read-only stats scan across live in-memory events.
-    rows.push(...extractSessionAccRows(live.header, live.snapshotEvents(), pricing, extractOptions))
+    appendSession(live.header, live.snapshotEvents())
   }
 
   rows.sort((a, b) => (b.timestamp - a.timestamp) || (b.seq - a.seq))
-  return { summary: summarizeAccRows(rows), rows }
+  return { summary: summarizeAccRows(rows, savings), rows, savings, cache, asOf }
 }

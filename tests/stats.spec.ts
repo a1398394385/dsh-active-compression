@@ -1,5 +1,4 @@
 import { summarizeCache } from '../src/summary.ts'
-import type { AccCacheBucket } from '../src/types.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionSeq, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
@@ -7,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
 import { createPricingLookup, parseCloudPricing } from '../src/pricing.ts'
-import { collectAccStats, extractSessionAccRows, summarizeAccRows } from '../src/stats.ts'
+import { collectAccStats, extractSessionAccStats, summarizeAccRows } from '../src/stats.ts'
 import {
   BASELINE_SUMMARY_OUTPUT_TOKENS,
   FALLBACK_BASELINE_RETAIN_TARGET_TOKENS,
@@ -56,6 +55,7 @@ interface AssistantOptions {
   output?: number
   cacheRead?: number
   cacheWrite?: number
+  model?: string
   tools?: ReadonlyArray<{ id: string; name: string; args?: Record<string, unknown> }>
 }
 
@@ -81,7 +81,7 @@ function assistantEvent(seq: number, options: AssistantOptions = {}): SessionEve
           name: tool.name,
           arguments: JSON.stringify(tool.args ?? {}),
         })),
-        source: { kind: 'assistant', provider: 'acc-test', model: 'acc-mock' },
+        source: { kind: 'assistant', provider: 'acc-test', model: options.model ?? 'acc-mock' },
       },
     },
   } as never
@@ -158,7 +158,7 @@ describe('acc stats collection', () => {
       }),
     ]
 
-    const rows = extractSessionAccRows(header, events)
+    const { rows, savings } = extractSessionAccStats(header, events)
     expect(rows).toEqual([
       {
         id: 's1:5',
@@ -177,7 +177,6 @@ describe('acc stats collection', () => {
         tokensBefore: 10_000,
         tokensAfter: 3_500,
         savedTokens: 6_500,
-        avoidedTokens: 0,
         requestsAfter: 0,
         promptDropTokens: null,
         prefixRetention: null,
@@ -189,10 +188,7 @@ describe('acc stats collection', () => {
         extraCacheRead: 0,
         extraCacheWrite: 0,
         summaryTokens: 400,
-        netSavedTokens: 0,
-        savedCost: null,
-        capexCost: null,
-        netSavedCost: null,
+        callCost: null,
         supersedesCount: 0,
       },
       {
@@ -212,7 +208,6 @@ describe('acc stats collection', () => {
         tokensBefore: 2_000,
         tokensAfter: 2_500,
         savedTokens: 0,
-        avoidedTokens: 0,
         requestsAfter: 0,
         promptDropTokens: null,
         prefixRetention: null,
@@ -224,15 +219,12 @@ describe('acc stats collection', () => {
         extraCacheRead: 0,
         extraCacheWrite: 0,
         summaryTokens: 600,
-        netSavedTokens: 0,
-        savedCost: null,
-        capexCost: null,
-        netSavedCost: null,
+        callCost: null,
         supersedesCount: 1,
       },
     ])
 
-    expect(summarizeAccRows(rows)).toEqual({
+    expect(summarizeAccRows(rows, savings)).toEqual({
       totalCompressions: 2,
       strongCompressions: 1,
       forcedCompressions: 1,
@@ -240,7 +232,6 @@ describe('acc stats collection', () => {
       totalAvoidedTokens: 0,
       totalNetSavedTokens: 0,
       totalNetSavedCost: null,
-      pricedCompressions: 0,
       totalCompressedBlocks: 4,
       averageSummaryTokens: 500,
       totalExtraInput: 0,
@@ -250,7 +241,7 @@ describe('acc stats collection', () => {
       totalPageFaults: 0,
       averageRequestsAfter: 0,
     })
-    expect(summarizeAccRows([])).toEqual({
+    expect(summarizeAccRows([], [])).toEqual({
       totalCompressions: 0,
       strongCompressions: 0,
       forcedCompressions: 0,
@@ -258,7 +249,6 @@ describe('acc stats collection', () => {
       totalAvoidedTokens: 0,
       totalNetSavedTokens: 0,
       totalNetSavedCost: null,
-      pricedCompressions: 0,
       totalCompressedBlocks: 0,
       averageSummaryTokens: 0,
       totalExtraInput: 0,
@@ -297,28 +287,25 @@ describe('acc stats collection', () => {
         },
       ],
     })!
-    const [row] = extractSessionAccRows(header, events, createPricingLookup(table))
+    const { rows: [row], savings } = extractSessionAccStats(header, events, createPricingLookup(table))
     expect(row).toMatchObject({
       model: 'acc-mock',
       savedTokens: 6_500,
-      avoidedTokens: 19_500,
       requestsAfter: 3,
       promptDropTokens: 500,
-      netSavedTokens: 480,
       prefixRetention: 1,
       pageFaults: 0,
       statusTokens: 120,
       hints: 2,
-      extraInput: 900,
-      extraOutput: 30,
-      extraCacheRead: 2_600,
+      // 四列为区间内 status(seq 2) 与 compress(seq 4) 的整轮用量之和，不含压缩后普通回复(seq 6)
+      extraInput: 500,
+      extraOutput: 20,
+      extraCacheRead: 2_000,
       extraCacheWrite: 0,
     })
-    // savedCost = 500 * 3 * 0.2 / 1e6 = 0.0003
-    // capex = 400 * (2 - 0.2)/1e6 + 10 * 8/1e6 + (200*2 + 10*8 + 800*0.2)/1e6 = 0.00072 + 0.00008 + 0.00064 = 0.00144
-    expect(row?.savedCost).toBeCloseTo(0.0003, 8)
-    expect(row?.capexCost).toBeCloseTo(0.00144, 8)
-    expect(row?.netSavedCost).toBeCloseTo(-0.00114, 8)
+    expect(row?.callCost).toBeCloseTo(0.00156, 8)
+    expect(savings[0]?.netSavedTokens).toBe(-1_020)
+    expect(savings[0]?.netSavedCost).toBeCloseTo(-0.00198, 8)
   })
 
   it('attributes PTC-dispatched compression calls to the request that launched them', () => {
@@ -334,22 +321,117 @@ describe('acc stats collection', () => {
       assistantEvent(8, { input: 500, output: 10 }),
     ]
 
-    const [row] = extractSessionAccRows(header, events)
+    const { rows: [row], savings } = extractSessionAccStats(header, events)
     expect(row).toMatchObject({
-      avoidedTokens: 1_000,
       requestsAfter: 1,
       promptDropTokens: 500,
-      netSavedTokens: 380,
-      savedCost: null,
-      capexCost: null,
-      netSavedCost: null,
+      callCost: null,
       statusTokens: 90,
       hints: 1,
-      extraInput: 1_600,
-      extraOutput: 30,
+      // PTC 子调用挂在 root run_code 请求上，扣 root 请求的整轮用量而非后续正常回复(seq 8)
+      extraInput: 1_100,
+      extraOutput: 20,
       extraCacheRead: 0,
       extraCacheWrite: 0,
     })
+    expect(savings[0]?.netSavedTokens).toBe(-620)
+  })
+
+  it('scopes context_status cost to the cycle since the previous compression without borrowing old calls', () => {
+    const header = headerOf('cycle-status-scope')
+    const events: SessionEvent[] = [
+      assistantEvent(1, { input: 100, output: 10, cacheRead: 900, tools: [{ id: 's1', name: 'context_status' }] }),
+      assistantEvent(2, { input: 200, output: 20, cacheRead: 1_800, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(3, 500, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      assistantEvent(4, { input: 300, output: 40, cacheRead: 2_700 }),
+      // forced 周期只调 compress_context，不调 context_status
+      assistantEvent(5, { input: 400, output: 50, cacheRead: 3_600, tools: [{ id: 'c2', name: 'compress_context' }] }),
+      compressEvent(6, 600, { tokensBefore: 5_000, tokensAfter: 2_000, forced: true, method: 'strong' }),
+      assistantEvent(7, { input: 500, output: 60, cacheRead: 4_500 }),
+    ]
+
+    const { rows } = extractSessionAccStats(header, events)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      extraInput: 300,
+      extraOutput: 30,
+      extraCacheRead: 2_700,
+      extraCacheWrite: 0,
+    })
+    // 第二次压缩不借第一次之前的 status(seq 1)，也不算正常对话(seq 4)或压缩后的回复(seq 7)
+    expect(rows[1]).toMatchObject({
+      extraInput: 400,
+      extraOutput: 50,
+      extraCacheRead: 3_600,
+      extraCacheWrite: 0,
+    })
+  })
+
+  it('sums all status calls and failed compress attempts in the cycle once, matching the deducted tokens', () => {
+    const header = headerOf('cycle-all-calls')
+    const events: SessionEvent[] = [
+      assistantEvent(1, { input: 100, output: 10, cacheRead: 1_000, tools: [{ id: 's1', name: 'context_status' }] }),
+      assistantEvent(3, { input: 999, output: 999, cacheRead: 999 }),
+      assistantEvent(4, { input: 200, output: 20, cacheRead: 2_000, tools: [{ id: 's2', name: 'context_status' }] }),
+      // 失败未落盘的 compress 尝试也计入
+      assistantEvent(6, { input: 300, output: 30, cacheRead: 3_000, tools: [{ id: 'c-fail', name: 'compress_context' }] }),
+      // 同一条消息同时调 status 和 compress 只算一轮
+      assistantEvent(8, {
+        input: 400,
+        output: 40,
+        cacheRead: 4_000,
+        tools: [
+          { id: 's3', name: 'context_status' },
+          { id: 'c-ok', name: 'compress_context' },
+        ],
+      }),
+      compressEvent(9, 500, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      assistantEvent(10, { input: 888, output: 888, cacheRead: 888 }),
+    ]
+
+    const { rows: [row], savings } = extractSessionAccStats(header, events)
+    expect(row).toMatchObject({
+      extraInput: 1_000,
+      extraOutput: 100,
+      extraCacheRead: 10_000,
+      extraCacheWrite: 0,
+    })
+    expect(savings[0]?.netSavedTokens).toBe(2_624 - 11_100)
+  })
+
+  it('状态查询缺价时不展示部分净收益', () => {
+    const header = headerOf('unpriced-status-in-cycle')
+    const events: SessionEvent[] = [
+      assistantEvent(1, {
+        input: 200,
+        output: 10,
+        cacheRead: 800,
+        model: 'totally-unpriced-model-xyz',
+        tools: [{ id: 's1', name: 'context_status' }],
+      }),
+      assistantEvent(2, { input: 300, output: 10, cacheRead: 1_200, tools: [{ id: 'c1', name: 'compress_context' }] }),
+      compressEvent(3, 500, { tokensBefore: 10_000, tokensAfter: 3_500 }),
+      assistantEvent(4, { input: 400, output: 10, cacheRead: 600 }),
+    ]
+    const table = parseCloudPricing({
+      version: 1,
+      updatedAt: 0,
+      currency: 'RMB',
+      models: [
+        {
+          modelId: 'acc-mock',
+          inputCostPerMillion: 2,
+          outputCostPerMillion: 8,
+          cacheReadCostPerMillion: 0.2,
+          cacheCreationCostPerMillion: 0,
+        },
+      ],
+    })!
+
+    const { rows: [row], savings } = extractSessionAccStats(header, events, createPricingLookup(table))
+    expect(row?.callCost).toBeNull()
+    expect(savings[0]?.netSavedCost).toBeNull()
+    expect(row).toMatchObject({ extraInput: 500, extraOutput: 20, extraCacheRead: 2_000 })
   })
 
   it('counts a page fault only when a folded read is not edited before it is read again', () => {
@@ -376,7 +458,7 @@ describe('acc stats collection', () => {
       assistantEvent(9, { input: 10, tools: [{ id: 'read-a-3', name: 'read', args: { file_path: '/a.ts' } }] }),
     ]
 
-    const [row] = extractSessionAccRows(header, events)
+    const { rows: [row] } = extractSessionAccStats(header, events)
     expect(row?.pageFaults).toBe(2)
   })
 
@@ -436,7 +518,7 @@ describe('acc stats collection', () => {
     await expect(collectAccStats(ctx, abortState.controller.signal)).rejects.toThrow('non-error-failure')
   })
 
-  it('caps counterfactual prompt at model contextWindow baseline and reconciles row totals', () => {
+  it('原生线触顶后同时计入摘要、缓存重建和普通请求差额', () => {
     const header = headerOf('cf-sawtooth')
     const events: SessionEvent[] = [
       {
@@ -482,26 +564,13 @@ describe('acc stats collection', () => {
         },
       ],
     })!
-    const rows = extractSessionAccRows(header, events, createPricingLookup(table))
+    const { rows, savings } = extractSessionAccStats(header, events, createPricingLookup(table))
     expect(rows).toHaveLength(2)
 
-    const summary = summarizeAccRows(rows)
-    // Turn 12: cf=450K, p=100K (delta=350K)
-    // Turn 20: cf=850K? Wait: turn 20 had p=500K before ACC #2 -> cf=450K + 400K = 850K >= 800K,
-    // which ALREADY triggered counterfactual base reset at turn 20!
-    // Check that exact sawtooth bound prevents unbounded 350K+400K=750K explosion:
-    // After reset at turn 20 (cf: 850K -> 175K): turn 20 delta = 175K - 500K = -325K!
-    // Turn 22 (after ACC #2 +400K): cf = 175K + (100K - 500K) + 400K = 175K, p = 100K => delta = +75K
-    // Turn 23 (growth +200K): cf = 375K, p = 300K => delta = +75K
-    // Total counterfactual prompt delta = 350K - 325K + 4K(base summary) + 75K + 75K = 179K tokens
-    // Compare vs naive unbounded: 350K * 4 + 400K * 2 = 2,200K tokens!
-    const rowSumNet = rows.reduce((sum, row) => sum + row.netSavedTokens, 0)
-    expect(summary.totalNetSavedTokens).toBe(rowSumNet)
-    expect(summary.totalNetSavedTokens).toBe(179_000 - 200) // minus two compress_context outputs (100 each)
-    // Base compaction saved cost was credited and attributed cleanly across rows:
-    expect(summary.totalNetSavedCost).toBeCloseTo(rows.reduce((sum, row) => sum + (row.netSavedCost ?? 0), 0), 10)
-    // Counterfactual savedCost includes avoided base compaction (850K*0.2 + 4K*8 + 160K*(2-0.2))/1e6 = 0.49
-    expect(rows[0]!.savedCost).toBeGreaterThan(0.4)
+    const summary = summarizeAccRows(rows, savings)
+    expect(summary.totalAvoidedTokens).toBe(350_000 + 75_000 + 75_000)
+    expect(summary.totalNetSavedTokens).toBe(500_000 + 854_000 - 950_200)
+    expect(summary.totalNetSavedCost).toBeCloseTo(0.49 + 0.10 - 0.072 - 0.1988, 8)
   })
 
   it('uses 850K/175K fallback when contextWindow is unknown and keeps real compaction/summary synced', () => {
@@ -528,11 +597,11 @@ describe('acc stats collection', () => {
       assistantEvent(7, { input: 5_000, cacheRead: 495_000 }), // cf resets to 175K -> delta = 175K - 500K = -325K + 4K
     ]
 
-    const [row] = extractSessionAccRows(header, events)
-    expect(row?.netSavedTokens).toBe(400_000 - 325_000 + BASELINE_SUMMARY_OUTPUT_TOKENS - 50)
+    const { savings } = extractSessionAccStats(header, events)
+    expect(savings[0]?.netSavedTokens).toBe(400_000 - 325_000 + 904_000 - 500_050)
   })
 
-  it('prices cross-tier context savings without double-counting the rebuild turn and isolates unmeasured rows', () => {
+  it('分别按两条线的上下文阶梯计价，末次压缩立即扣费', () => {
     const header = headerOf('tiers-and-mixed')
     const events: SessionEvent[] = [
       {
@@ -547,7 +616,7 @@ describe('acc stats collection', () => {
       assistantEvent(4, { input: 20_000, output: 100, cacheRead: 80_000 }),
       // Subsequent normal turn at lower 100K tier vs cf at 250K tier.
       assistantEvent(5, { input: 2_000, output: 500, cacheRead: 98_000 }),
-      // Unmeasured row right at the end (no prompt after it): must remain cost null without polluting row 0.
+      // 会话到此结束，仍然需要计入本轮压缩调用费。
       assistantEvent(6, { input: 1_000, output: 20, cacheRead: 99_000, tools: [{ id: 'c2', name: 'compress_context' }] }),
       compressEvent(7, 300, { tokensBefore: 100_000, tokensAfter: 50_000 }),
     ]
@@ -576,18 +645,14 @@ describe('acc stats collection', () => {
       ],
     })!
 
-    const rows = extractSessionAccRows(header, events, createPricingLookup(tieredTable))
+    const { rows, savings } = extractSessionAccStats(header, events, createPricingLookup(tieredTable))
     expect(rows).toHaveLength(2)
-    // Turn 4 (rebuild): cf=250K * 0.4 - 100K * 0.2 = 0.08 + output diff 100*(8-4)/1e6 = 0.0004 (no double-counted input diff)
-    // Turn 5: cf=250K * 0.4 - 100K * 0.2 = 0.08 + input diff 2K*(4-2)/1e6=0.004 + output diff 500*(8-4)/1e6=0.002 = 0.086
-    // Turn 6 (before c2): same cf=250K vs 100K => 0.08 + input 1K*2/1e6=0.002 + output 20*4/1e6=0.00008 = 0.08208
-    expect(rows[0]!.savedCost).toBeCloseTo(0.0804 + 0.086 + 0.08208, 8)
-    expect(rows[1]!.savedCost).toBeNull()
-    expect(rows[1]!.capexCost).toBeNull()
-    expect(rows[1]!.netSavedCost).toBeNull()
+    expect(rows[0]?.callCost).toBeCloseTo((1_000 * 4 + 10 * 8 + 249_000 * 0.4) / 1e6, 8)
+    expect(rows[1]?.callCost).toBeCloseTo(0.02188, 8)
+    expect(savings[0]?.netSavedCost).toBeCloseTo(0.0804 + 0.0856 - 0.036 - 0.10368 - 0.02188, 8)
   })
 
-  it('decays earlier cycle weights across counterfactual resets so later compressions carry later cycles', () => {
+  it('原生线重置后只累计两线差额，连续压缩不重复分摊', () => {
     const header = headerOf('multi-cycle')
     const events: SessionEvent[] = [
       {
@@ -596,23 +661,17 @@ describe('acc stats collection', () => {
         time: 100,
         data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
       } as never,
-      // Cycle 0: ACC #1 drops 600K -> 150K (drop=450K), then grows +450K to 600K -> cf=1,050K >= 800K -> Reset #1 to 175K.
       assistantEvent(10, { input: 600_000, output: 10, tools: [{ id: 'c1', name: 'compress_context' }] }),
       compressEvent(11, 200, { tokensBefore: 600_000, tokensAfter: 150_000 }),
       assistantEvent(12, { input: 150_000 }), // cf=600K, delta=450K
-      assistantEvent(13, { input: 600_000, output: 10, tools: [{ id: 'c2', name: 'compress_context' }] }), // cf=1,050K >= 800K -> Reset #1! cf -> 175K, ACC #1 weight decays by 175/1050 = 1/6
-      // Cycle 1: ACC #2 drops 600K -> 150K (drop=450K) -> cf = 175K + (-450K) + 450K = 175K, then grows +700K to 850K
+      assistantEvent(13, { input: 600_000, output: 10, tools: [{ id: 'c2', name: 'compress_context' }] }),
       compressEvent(14, 300, { tokensBefore: 600_000, tokensAfter: 150_000 }),
-      assistantEvent(15, { input: 150_000 }), // cf=175K, delta=25K; ACC #2 enters with weight 450K vs decayed ACC #1 (75K) -> 6:1 share!
+      assistantEvent(15, { input: 150_000 }), // cf=175K, delta=25K
       assistantEvent(16, { input: 550_000 }), // cf=575K, delta=25K
     ]
-    const rows = extractSessionAccRows(header, events)
+    const { rows, savings } = extractSessionAccStats(header, events)
     expect(rows).toHaveLength(2)
-    // Post-reset turns (25K + 25K = 50K) allocate 6/7 (~42,857) to ACC #2 and only 1/7 (~7,143) to ACC #1.
-    expect(rows[1]!.netSavedTokens).toBeGreaterThan(40_000)
-    expect(rows[0]!.netSavedTokens + rows[1]!.netSavedTokens).toBe(
-      450_000 + (175_000 - 600_000 + BASELINE_SUMMARY_OUTPUT_TOKENS) + 25_000 + 25_000 - 20,
-    )
+    expect(savings[0]?.netSavedTokens).toBe(450_000 + 25_000 + 25_000 + 1_054_000 - 2 * 600_010)
   })
 
   it('reads mounted BasicCompactionEngine policy in collectAccStats', async () => {
@@ -639,28 +698,92 @@ describe('acc stats collection', () => {
       list: () => [{ id: liveHeader.id, header: liveHeader, snapshotEvents: () => events }],
     } as never)
 
-    const { rows } = await collectAccStats(ctx)
+    const { rows, summary } = await collectAccStats(ctx)
     expect(rows).toHaveLength(1)
-    // Turn 4: 40K - 10K = 30K; Turn 5: cf=55K >= 50K resets to 21.5K -> delta = 21.5K - 25K = -3.5K (+4K base summary = +0.5K)
-    expect(rows[0]!.netSavedTokens).toBe(30_000 - 3_500 + BASELINE_SUMMARY_OUTPUT_TOKENS - 10)
+    expect(summary.totalNetSavedTokens).toBe(55_000 + 30_000 - 3_500 + BASELINE_SUMMARY_OUTPUT_TOKENS - (40_000 + 10))
   })
 })
 
-it('优先使用明确锚点，空锚点不借用旧请求', () => {
+it('按请求累计跨阈值的正负差额，压缩专用请求只在实际线扣费', async () => {
+  const ctx = new Context()
+  const events = [
+    assistantEvent(1, { input: 400_000, tools: [{ id: 'a', name: 'compress_context' }] }),
+    compressEvent(2, 1002, { tokensBefore: 400_000, tokensAfter: 100_000 }),
+    assistantEvent(3, { input: 100_000 }),
+    assistantEvent(4, { input: 300_000, tools: [{ id: 'b', name: 'compress_context' }] }),
+    compressEvent(5, 1005, { tokensBefore: 300_000, tokensAfter: 100_000 }),
+    assistantEvent(6, { input: 100_000 }),
+    assistantEvent(7, { input: 350_000 }),
+    assistantEvent(8, { input: 360_000 }),
+    assistantEvent(9, { input: 360_000, tools: [{ id: 's', name: 'context_status' }] }),
+  ]
+  ctx.provide('sessions', { list: () => [{ header: headerOf('two'), id: 'two', snapshotEvents: () => events }] } as never)
+  const { summary } = await collectAccStats(ctx)
+  // 原生线依次为 400K、600K、175K、185K，另付 850K 摘要输入和 4K 输出。
+  expect(summary.totalNetSavedTokens).toBe(300_000 + 500_000 - 175_000 * 2 + 854_000 - 1_060_000)
+})
+
+it('第三次压缩跨过原生重置时，只记当轮差额，跨天筛选保留此前的水位', () => {
+  const asOf = 86_400_000 + 1010
+  const { rows, savings } = extractSessionAccStats(headerOf('third'), [
+    assistantEvent(1, { input: 400_000, tools: [{ id: 'a', name: 'compress_context' }] }),
+    compressEvent(2, 1002, { tokensBefore: 400_000, tokensAfter: 100_000 }),
+    assistantEvent(3, { input: 100_000 }),
+    assistantEvent(4, { input: 300_000, tools: [{ id: 'b', name: 'compress_context' }] }),
+    compressEvent(5, 1005, { tokensBefore: 300_000, tokensAfter: 100_000 }),
+    assistantEvent(6, { input: 100_000 }),
+    assistantEvent(7, { input: 350_000 }),
+    assistantEvent(8, { input: 400_000, tools: [{ id: 'c', name: 'compress_context' }] }),
+    compressEvent(9, 1009, { tokensBefore: 400_000, tokensAfter: 100_000, method: 'strong' }),
+    assistantEvent(10, { input: 120_000 }),
+    assistantEvent(11, { input: 130_000 }),
+  ], undefined, { asOf })
+  // 原生线重置后比实际线少 175K，第三次释放 300K 后每轮只省 125K。
+  expect(rows[2]?.savedTokens).toBe(300_000)
+  const recent = summarizeAccRows([], savings.filter(row => row.timestamp >= 1010))
+  expect(recent.totalNetSavedTokens).toBe(250_000)
+  expect(recent.totalExtraInput).toBe(0)
+  expect(summarizeAccRows(rows, savings).totalNetSavedTokens).toBe(300_000 + 500_000 - 175_000 + 250_000 + 854_000 - 1_100_000)
+})
+
+it('仅调用状态工具且没有成功压缩时也计入整轮开销', () => {
+  const { rows, savings } = extractSessionAccStats(headerOf('status'), [
+    assistantEvent(1, { input: 800, output: 20, cacheRead: 100, tools: [{ id: 's', name: 'context_status' }] }),
+  ])
+  expect(rows).toHaveLength(0)
+  expect(summarizeAccRows(rows, savings).totalNetSavedTokens).toBe(-920)
+})
+
+it('实际线紧接着做原生压缩时，不能把原生降幅再次算给 ACC', () => {
+  const { savings } = extractSessionAccStats(headerOf('both'), [
+    assistantEvent(1, { input: 400_000, tools: [{ id: 'c', name: 'compress_context' }] }),
+    compressEvent(2, 1002, { tokensBefore: 400_000, tokensAfter: 300_000 }),
+    {
+      type: 'compaction/summary', seq: SessionSeq(3), time: 1003,
+      data: { model: 'acc-mock', usage: { inputTokens: 300_000, outputTokens: 4_000 } },
+    } as never,
+    assistantEvent(4, { input: 175_000 }),
+  ])
+  expect(savings[0]?.promptDelta).toBe(400_000 - 175_000)
+  expect(savings[0]?.netSavedTokens).toBe(225_000 - 400_000 - 304_000)
+})
+
+it('优先使用明确锚点，空锚点不借用旧请求，两者均扣除所有压缩尝试', () => {
   for (const anchorSeq of [SessionSeq(1), null]) {
-    const rows = extractSessionAccRows(headerOf('anchor'), [
+    const { rows, savings } = extractSessionAccStats(headerOf('anchor'), [
       assistantEvent(1, { input: 900, tools: [{ id: 'a', name: 'compress_context' }] }),
       assistantEvent(2, { input: 800, tools: [{ id: 'b', name: 'compress_context' }] }),
       compressEvent(3, 1003, { decision: { turn: 1, step: 1, anchorSeq } }),
       assistantEvent(4, { input: 500 }),
     ])
     expect(rows[0]?.promptDropTokens).toBe(anchorSeq === null ? null : 400)
+    expect(rows[0]?.extraInput).toBe(1700)
+    expect(savings[0]?.extraInput).toBe(1700)
   }
 })
 
-it('缓存按输入量加权，连续压缩只计算一次首轮', () => {
-  const cache: AccCacheBucket[] = []
-  extractSessionAccRows(headerOf('cache'), [
+it('缓存按输入量加权，连续压缩只计算一次首轮并保留跨天边界', () => {
+  const { cache } = extractSessionAccStats(headerOf('cache'), [
     assistantEvent(1, { input: 100 }),
     assistantEvent(2, { input: 100, cacheRead: 900 }),
     compressEvent(3, 1003),
@@ -670,8 +793,28 @@ it('缓存按输入量加权，连续压缩只计算一次首轮', () => {
     assistantEvent(7, { input: 100, cacheRead: 100 }),
     compressEvent(8, 1008),
     assistantEvent(9, { input: 300, cacheRead: 700 }),
-  ], undefined, { cache })
+  ], undefined, { asOf: 86_400_000 + 1006 })
   expect(summarizeCache(cache)).toEqual({
     overall: 1750 / 2500, steady: 1000 / 1200, first: 750 / 1200, averageInput: 200,
+  })
+  expect(summarizeCache(cache.filter(item => item.timestamp >= 1006))).toEqual({
+    overall: 850 / 1400, steady: 0.5, first: 750 / 1200, averageInput: 200,
+  })
+  expect(summarizeCache([])).toEqual({ overall: null, steady: null, first: null, averageInput: null })
+})
+
+it('跨会话按输入量合并命中率，切换模型和原生重置后的首轮不参与稳态', () => {
+  const a = extractSessionAccStats(headerOf('a'), [
+    assistantEvent(1, { input: 10, cacheRead: 90, tools: [{ id: 's', name: 'context_status' }] }),
+  ])
+  const b = extractSessionAccStats(headerOf('b'), [
+    assistantEvent(1, { input: 100, tools: [{ id: 's', name: 'context_status' }] }),
+    assistantEvent(2, { input: 100, cacheRead: 100, model: 'other' }),
+    { type: 'compaction/summary', seq: SessionSeq(3), time: 1003, data: {} } as never,
+    assistantEvent(4, { input: 250, cacheRead: 50, model: 'other' }),
+    assistantEvent(5, { input: 0, cacheRead: 300, model: 'other' }),
+  ])
+  expect(summarizeCache([...a.cache, ...b.cache])).toEqual({
+    overall: 0.54, steady: 1, first: null, averageInput: null,
   })
 })
