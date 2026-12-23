@@ -1,3 +1,5 @@
+import { summarizeCache } from '../src/summary.ts'
+import type { AccCacheBucket } from '../src/types.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionSeq, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
@@ -654,4 +656,22 @@ it('优先使用明确锚点，空锚点不借用旧请求', () => {
     ])
     expect(rows[0]?.promptDropTokens).toBe(anchorSeq === null ? null : 400)
   }
+})
+
+it('缓存按输入量加权，连续压缩只计算一次首轮', () => {
+  const cache: AccCacheBucket[] = []
+  extractSessionAccRows(headerOf('cache'), [
+    assistantEvent(1, { input: 100 }),
+    assistantEvent(2, { input: 100, cacheRead: 900 }),
+    compressEvent(3, 1003),
+    compressEvent(4, 1004),
+    assistantEvent(5, { input: 0 }),
+    assistantEvent(6, { input: 100, cacheRead: 50, cacheWrite: 50 }),
+    assistantEvent(7, { input: 100, cacheRead: 100 }),
+    compressEvent(8, 1008),
+    assistantEvent(9, { input: 300, cacheRead: 700 }),
+  ], undefined, { cache })
+  expect(summarizeCache(cache)).toEqual({
+    overall: 1750 / 2500, steady: 1000 / 1200, first: 750 / 1200, averageInput: 200,
+  })
 })

@@ -26,8 +26,8 @@ import {
   type BaselineCompactionPolicy,
   type BaselineUsageSample,
 } from './stats-baseline.ts'
-import { summarizeAccRows } from './summary.ts'
-import type { AccCompressionStatRow, AccStatsSummary } from './types.ts'
+import { rangeBucket, summarizeAccRows } from './summary.ts'
+import type { AccCompressionStatRow, AccStatsSummary, AccCacheBucket } from './types.ts'
 
 export { summarizeAccRows } from './summary.ts'
 
@@ -78,6 +78,7 @@ interface UsageCall {
 
 /** 统计抽取的可选附加策略（主要在 Host 上下文注入底座压缩阈值）。 */
 export interface ExtractAccStatsOptions {
+  readonly cache?: AccCacheBucket[]
   readonly baselinePolicy?: BaselineCompactionPolicy | undefined
 }
 
@@ -192,25 +193,51 @@ function inRanges(seq: number, ranges: readonly AccRange[]): boolean {
   return ranges.some(range => seq >= range.startSeq && seq <= range.endSeq)
 }
 
-/**
- * 相邻成功请求之间的前缀缓存命中率，压缩记录作为边界被跳过：
- * 压缩改变了请求前缀，跨边界的命中率不反映稳态。
- */
-function steadyRates(
+function sessionCache(
+  sessionId: string,
   usage: readonly UsageSample[],
-  boundaries: readonly number[],
-): Map<number, number> {
-  const rates = new Map<number, number>()
-  const valid = usage.filter(sample => sample.valid)
-  for (let index = 1; index < valid.length; index += 1) {
-    const prev = valid[index - 1]
-    const curr = valid[index]
-    if (prev === undefined || curr === undefined) continue
-    if (!sameRoute(prev, curr) || prev.promptTokens <= 0) continue
-    if (boundaries.some(seq => seq > prev.seq && seq < curr.seq)) continue
-    rates.set(curr.seq, Math.min(1, curr.cacheRead / prev.promptTokens))
+  records: readonly CompressRecord[],
+  summaries: readonly number[],
+  asOf: number,
+) {
+  const buckets = new Map<number, AccCacheBucket>()
+  const steady = new Map<number, number>()
+  let previous: UsageSample | undefined
+  let acc = 0
+  let native = 0
+  for (const sample of usage) {
+    if (!sample.valid) continue
+    const period = rangeBucket(sample.time, asOf)
+    let bucket = buckets.get(period)
+    if (!bucket) {
+      bucket = {
+        sessionId, timestamp: sample.time, prompt: 0, read: 0, steadyPrompt: 0, steadyRead: 0,
+        firstPrompt: 0, firstRead: 0, firstInput: 0, firstCount: 0,
+      }
+      buckets.set(period, bucket)
+    }
+    bucket.prompt += sample.promptTokens
+    bucket.read += sample.cacheRead
+
+    // 连续改写共享同一次首轮请求，不能重复计算未缓存输入。
+    const afterAcc = acc < records.length && records[acc]!.seq < sample.seq
+    const afterNative = native < summaries.length && summaries[native]! < sample.seq
+    while (acc < records.length && records[acc]!.seq < sample.seq) acc++
+    while (native < summaries.length && summaries[native]! < sample.seq) native++
+    if (afterAcc) {
+      bucket.firstPrompt += sample.promptTokens
+      bucket.firstRead += sample.cacheRead
+      bucket.firstInput += sample.input
+      bucket.firstCount++
+    } else if (!afterNative && previous && sameRoute(previous, sample)) {
+      bucket.steadyPrompt += sample.promptTokens
+      bucket.steadyRead += sample.cacheRead
+      // 历史明细的前缀保留率仍以先前请求为分母。
+      steady.set(sample.seq, Math.min(1, sample.cacheRead / previous.promptTokens))
+    }
+    previous = sample
   }
-  return rates
+  return { cache: [...buckets.values()], steady }
 }
 
 /**
@@ -427,7 +454,8 @@ export function extractSessionAccRows(
     })
   }
 
-  const steady = steadyRates(usage, records.map(record => record.seq))
+  const { steady, cache } = sessionCache(header.id, usage, records, realBaseSeqs, Date.now())
+  options.cache?.push(...cache)
 
   interface PreliminaryRecord {
     readonly record: CompressRecord

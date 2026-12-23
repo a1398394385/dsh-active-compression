@@ -3,7 +3,7 @@
  * @module
  */
 
-import type { AccCompressionStatRow, AccStatsSummary } from './types.ts'
+import type { AccCacheBucket, AccCompressionStatRow, AccStatsSummary } from './types.ts'
 
 /**
  * 根据压缩记录列表计算全局统计汇总。
@@ -64,5 +64,46 @@ export function summarizeAccRows(rows: readonly AccCompressionStatRow[]): AccSta
     totalExtraCacheWrite,
     totalPageFaults,
     averageRequestsAfter: rows.length === 0 ? 0 : totalRequestsAfter / rows.length,
+  }
+}
+
+export const RANGE_MS = {
+  all: Number.POSITIVE_INFINITY,
+  '24h': 86_400_000,
+  '7d': 604_800_000,
+  '30d': 2_592_000_000,
+  '90d': 7_776_000_000,
+}
+
+const periods = Object.values(RANGE_MS).sort((a, b) => a - b)
+
+export function rangeBucket(time: number, asOf: number): number {
+  return periods.find(ms => time >= asOf - ms)!
+}
+
+export function summarizeCache(buckets: readonly AccCacheBucket[]) {
+  let prompt = 0
+  let read = 0
+  let steadyPrompt = 0
+  let steadyRead = 0
+  let firstPrompt = 0
+  let firstRead = 0
+  let firstInput = 0
+  let firstCount = 0
+  for (const item of buckets) {
+    prompt += item.prompt
+    read += item.read
+    steadyPrompt += item.steadyPrompt
+    steadyRead += item.steadyRead
+    firstPrompt += item.firstPrompt
+    firstRead += item.firstRead
+    firstInput += item.firstInput
+    firstCount += item.firstCount
+  }
+  return {
+    overall: prompt ? read / prompt : null,
+    steady: steadyPrompt ? steadyRead / steadyPrompt : null,
+    first: firstPrompt ? firstRead / firstPrompt : null,
+    averageInput: firstCount ? firstInput / firstCount : null,
   }
 }

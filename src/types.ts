@@ -172,3 +172,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     }
   }
 }
+
+/** 保留分子和分母，跨会话或时间段合并时按输入量加权。 */
+export interface AccCacheBucket {
+  sessionId: string
+  timestamp: number
+  prompt: number
+  read: number
+  steadyPrompt: number
+  steadyRead: number
+  firstPrompt: number
+  firstRead: number
+  firstInput: number
+  firstCount: number
+}
