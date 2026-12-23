@@ -21,6 +21,7 @@ import { ACC_CONFIG_GROUPS, type AccConfigField, type AccConfigFieldDef } from '
 import type { AccConfigView } from './config-form.ts'
 import type { NS } from './locales.ts'
 import {
+  cacheMetrics,
   formatPercent,
   formatCompactTokens,
   formatSignedCompactTokens,
@@ -438,6 +439,12 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                 <span className={css.statValue}>{summary.averageRequestsAfter.toFixed(1)}</span>
                 <span className={css.statLabel}>{t('statAverageRequests')}</span>
               </div>
+              {cacheMetrics(snapshot.cache.filter(item => item.timestamp >= cutoff)).map(([key, value]) => (
+                <div key={key} className={css.stat}>
+                  <span className={css.statValue}>{value}</span>
+                  <span className={css.statLabel}>{t(key)}</span>
+                </div>
+              ))}
             </div>
           </div>
 

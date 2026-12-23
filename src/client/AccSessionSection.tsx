@@ -25,7 +25,7 @@ import {
 } from './acc-panel-store.ts'
 import type { AccConfigView } from './config-form.ts'
 import { NS } from './locales.ts'
-import { formatSignedCost, isNegativeDisplayCost } from './token-format.ts'
+import { cacheMetrics, formatSignedCost, isNegativeDisplayCost } from './token-format.ts'
 import css from './AccSessionSection.module.css'
 
 /** 默认最多展示的压缩明细条数；超出时折叠并提供展开按钮。 */
@@ -304,6 +304,15 @@ export function AccSessionSection({
           </span>
           <span className={css.kpiLabel}>{t('panelKpiSummary')}</span>
         </div>
+      </div>
+
+      <div className={css.cacheGrid}>
+        {cacheMetrics(state.cache.filter(item => item.sessionId === sessionId)).map(([key, value]) => (
+          <div key={key} className={css.kpi}>
+            <span className={css.kpiValue}>{value}</span>
+            <span className={css.kpiLabel}>{t(key)}</span>
+          </div>
+        ))}
       </div>
 
       {summary.archivedTools > 0 && (

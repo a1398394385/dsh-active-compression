@@ -315,8 +315,10 @@ describe('active-compression client settings & stats section', () => {
     expect(screen.queryByText('3.50￥')).toBeNull()
     expect(screen.getByText('0.10￥')).toBeTruthy()
     expect(screen.getByText('80%')).toBeTruthy()
+    for (const metric of ['65%', '95%', '35%', '650']) expect(screen.getByText(metric)).toBeTruthy()
     const rangeSelect = screen.getByLabelText('Time range') as HTMLSelectElement
     fireEvent.change(rangeSelect, { target: { value: '24h' } })
+    expect(screen.queryByText('95%')).toBeNull()
     expect(screen.queryByText('Investigate bug')).toBeNull()
     expect(screen.getByText('No active compression events recorded yet.')).toBeTruthy()
     fireEvent.change(rangeSelect, { target: { value: 'all' } })
@@ -719,6 +721,7 @@ describe('active-compression client settings & stats section', () => {
     expect(s1Render.container.textContent).not.toContain('64.0k / 100k · 64%')
     expect(s1Render.container.textContent).toContain('Tokens saved')
     expect(s1Render.container.textContent).toContain('Est. cost saved')
+    for (const metric of ['65%', '95%', '35%', '650']) expect(s1Render.container.textContent).toContain(metric)
     expect(s1Render.container.textContent).toContain('960')
     expect(s1Render.container.textContent).toContain('3.50￥')
     expect(s1Render.container.textContent).not.toContain('Compressions')

@@ -3,6 +3,9 @@
  * @module
  */
 
+import { summarizeCache } from '../summary.ts'
+import type { AccCacheBucket } from '../types.ts'
+
 const intFormatter = new Intl.NumberFormat()
 
 /**
@@ -65,4 +68,14 @@ export function isNegativeDisplayCost(
 
 export function formatPercent(value: number | null): string {
   return value === null ? '–' : `${Math.round(value * 100)}%`
+}
+
+export function cacheMetrics(buckets: readonly AccCacheBucket[]) {
+  const { overall, steady, first, averageInput } = summarizeCache(buckets)
+  return [
+    ['cacheOverall', formatPercent(overall)],
+    ['cacheSteady', formatPercent(steady)],
+    ['cacheFirst', formatPercent(first)],
+    ['cacheInput', averageInput === null ? '–' : formatCompactTokens(Math.round(averageInput))],
+  ] as const
 }
