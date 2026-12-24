@@ -48,7 +48,7 @@ Here is what we drew from the literature and how it translates into our design:
 | **Block-level cherry-picking** | CAT / SWE-Compressor, AgentFold | History is indexed into monotonic `bN` blocks with size, age, and intent. The model passes `keep` to retain non-consecutive blocks verbatim under a budget cap, folding everything else. |
 | **Three-part goal-aware summary** | CAT, OpenHands Condensation | Every summary follows a fixed three-part contract — **established findings**, **workspace state**, and **remaining actions** — so work resumes cleanly without losing direction. |
 | **Shielded recent tail** | CAT, CompactionRL | A protected tail (bounded by recent turns, tokens, and recent real user inputs) stays out of the manifest so ongoing tool chains and user steering stay intact. |
-| **Tiered escalation & native safety net** | Focus | Because gentle prompts alone let models procrastinate, pressure escalates smoothly: **L1 voluntary → L2 milestone nudges → L3 ultimatum → forced strong compression → native `compaction-basic` fallback**. |
+| **Tiered escalation & native safety net** | Focus | Because gentle prompts alone let models procrastinate, we combine four layers: **neutral context readings** (`[context: used/budget]` on 5% effective-L3 deltas), **standing system-prompt guidance**, **step-based L2 checks & pressure warnings** (8/5/3-step intervals across L2 thirds, +10% new compressible opportunity trigger, 5% headroom or 3-step trend warning), and **L3 ultimatum → forced strong compression → native `compaction-basic` fallback**. |
 | **Measurable compression economics** | CompAct-Bench, ACM | A dedicated **Settings → ACC compaction** panel handles per-preset takeover, parameter tuning, and log-derived metrics (net tokens saved, avoided re-sends, prefix cache retention, and post-fold page faults). |
 
 ### Scope & Future Directions
@@ -102,6 +102,14 @@ For the complete 15-paper comparison and phased architecture guide, see [agent-c
 - **CompactionRL** — *Reinforcement Learning with Context Compaction for Long-Horizon Agents* (`arXiv:2607.05378`)
 - **ACM** — *Agentic Context Management for Long Horizon Tasks* (`arXiv:2607.23809`)
 - **CompAct-Bench** — *Evaluating Working Context Compression for Long-Horizon Agents* (`arXiv:2611.25673`)
+
+## Upgrade Notes
+
+Legacy L2 ten-step milestones (`milestoneSteps`), price-cliff warnings (`priceCliff`), and idle cold-cache advisories (`idleColdCacheMinutes`) have been removed:
+
+- Existing configs containing `milestoneSteps` or `idleColdCacheMinutes` still load cleanly, but those fields are ignored.
+- Setting `milestoneSteps: 0` does **not** migrate to disabling the new step-based L2 checks and pressure warnings.
+- Real tiered pricing and optional `breakevenTurns` in active non-L3, non-forced `context_status` queries remain intact.
 
 ## License
 

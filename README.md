@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 | **块级自由筛选，需要原话的块不丢** | CAT / SWE-Compressor、AgentFold | 将历史拆解为带单调编号 `bN` 的块清单（展示大小、年龄与意图）；模型通过 `keep` 自由挑出仍需逐字保留的非连续块，其余折叠，既避免信息一刀切丢失，也防止保留块失控膨胀。 |
 | **固定三段式目标感知摘要** | CAT、OpenHands Condensation | 约束摘要必须覆盖**已确认结论、工作区状态、剩余动作**三部分，确保压缩之后模型能无缝接着干活，而不是失去上下文方向。 |
 | **保护近期工作现场** | CAT、CompactionRL | 自动划出尾部保护区（覆盖最近轮数、近期 Token 下限与最近真实用户输入），不让压缩打断正在进行的工具链与对话节奏。 |
-| **温和提示不够，必须分级加压与兜底** | Focus | Focus 的实证表明仅靠温和提示模型会“偷懒”不压缩。我们设计了四级升级曲线：**L1 静默自愿 → L2 里程碑提醒 → L3 最后通牒 → 强制压缩轮**，并在极端连续失败或窗口溢出时自动切回 DSH 原生压缩兜底。 |
+| **温和提示不够，必须分级加压与兜底** | Focus | Focus 的实证表明仅靠温和提示模型会“偷懒”不压缩。我们设计了四层机制：**中性资源读数**（相对上次变化达有效 L3 的 5% 时输出 `[context: used/budget]`）、**系统提示自主管理**、**L2 按步纠偏与高风险预警**（前/中/后段 8/5/3 步检查、新增 10% 可压缩量提前提醒、5% 余量或 3 步趋势高风险预警）、**L3 最后通牒与强制压缩轮**，并在极端连续失败或窗口溢出时自动切回 DSH 原生压缩兜底。 |
 | **压缩收益与代价必须可观测** | CompAct-Bench、ACM | 提供 **设置 → ACC 压缩** 面板，支持一键接管 / 恢复各 Preset，并基于真实会话日志汇总净释放 Token、避免重送 Token、前缀缓存命中率与折叠后重读（页错误）等指标。 |
 
 ### 当前边界与演进方向
@@ -102,6 +102,14 @@ https://github.com/a1398394385/dsh-active-compression
 - **CompactionRL** — *Reinforcement Learning with Context Compaction for Long-Horizon Agents* (`arXiv:2607.05378`)
 - **ACM** — *Agentic Context Management for Long Horizon Tasks* (`arXiv:2607.23809`)
 - **CompAct-Bench** — *Evaluating Working Context Compression for Long-Horizon Agents* (`arXiv:2611.25673`)
+
+## 升级说明
+
+已移除旧版 L2 均分十档（`milestoneSteps`）、价格阶梯预警（`priceCliff`）以及闲置冷缓存提醒（`idleColdCacheMinutes`）：
+
+- 旧配置文件中若仍包含 `milestoneSteps` 或 `idleColdCacheMinutes`，插件仍可正常加载，但这两个字段不再生效。
+- 原 `milestoneSteps: 0` 的静默设置不会迁移为关闭新的 L2 按步纠偏与高风险预警。
+- 真实分档计费与主动 `context_status` 中的常规回本步数（仅非 L3、非强制查询）继续保留。
 
 ## License
 
