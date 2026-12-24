@@ -224,4 +224,131 @@ describe('preset-toggle', () => {
     expect(afterSingleRestore.map(p => p.accReady)).toEqual([false])
     expect(edit).toHaveBeenCalledTimes(4)
   })
+
+  it('marks PTC presets unsupported, skips them on enable-all, rejects single-enable, and allows restore-native', async () => {
+    const ptcRegistryPreset = {
+      id: 'ptc',
+      name: 'PTC',
+      plugins: [
+        { id: 'ptc-root', name: '@deepseek-ai/dsh-tool-registry-ptc' },
+        { id: 'cb', name: '@deepseek-ai/dsh-compaction-basic' },
+        { id: 'cc', name: '@deepseek-ai/dsh-command-compact' },
+      ],
+    }
+    const presentationPtcPreset = {
+      id: 'pres-ptc',
+      name: 'Presentation PTC',
+      plugins: [
+        { id: 'pres', name: '@deepseek-ai/dsh-agent-tool-presentation', config: { mode: 'ptc' } },
+        { id: 'cb', name: '@deepseek-ai/dsh-compaction-basic', config: { auto: false } },
+        { id: 'cc', name: '@deepseek-ai/dsh-command-compact', disabled: true },
+      ],
+    }
+    const nativePresentationPreset = {
+      id: 'pres-native',
+      plugins: [
+        { id: 'pres', name: '@deepseek-ai/dsh-agent-tool-presentation', config: { mode: 'native' } },
+        { id: 'ptc-off', name: '@deepseek-ai/dsh-tool-registry-ptc', disabled: true },
+        { id: 'cb', name: '@deepseek-ai/dsh-compaction-basic', config: { auto: false } },
+        { id: 'cc', name: '@deepseek-ai/dsh-command-compact', disabled: true },
+      ],
+    }
+
+    expect(inspectPresetEntry('preset-ptc', ptcRegistryPreset)).toEqual({
+      entryId: 'preset-ptc',
+      presetId: 'ptc',
+      name: 'PTC',
+      autoCompactionDisabled: false,
+      manualCompactHidden: false,
+      accReady: false,
+      unsupportedReason: 'ptc',
+    })
+    // 即使 PTC 预设误关了原生压缩，accReady 仍必须为 false 并标为 ptc。
+    expect(inspectPresetEntry('preset-pres-ptc', presentationPtcPreset)).toEqual({
+      entryId: 'preset-pres-ptc',
+      presetId: 'pres-ptc',
+      name: 'Presentation PTC',
+      autoCompactionDisabled: true,
+      manualCompactHidden: true,
+      accReady: false,
+      unsupportedReason: 'ptc',
+    })
+    // mode: 'native' 与已禁用的 ptc 插件不触发 unsupportedReason。
+    expect(inspectPresetEntry('preset-native', nativePresentationPreset)).toEqual({
+      entryId: 'preset-native',
+      presetId: 'pres-native',
+      autoCompactionDisabled: true,
+      manualCompactHidden: true,
+      accReady: true,
+    })
+
+    // 1) 仅有 PTC preset 时，批量开启接管直接失败。
+    const ptcOnlyCtx = new Context()
+    const ptcOnlyEntry = {
+      options: { id: 'preset-ptc', name: '@deepseek-ai/dsh-agent-preset', config: structuredClone(ptcRegistryPreset) },
+    }
+    const ptcOnlyEdit = vi.fn()
+    ptcOnlyCtx.provide('configEditor', {
+      entries: () => [ptcOnlyEntry],
+      configuration: () => [{ entry: ptcOnlyEntry, inherited: structuredClone(ptcRegistryPreset), override: {} }],
+      edit: ptcOnlyEdit,
+    } as never)
+    await expect(setAllPresetsAccEnabled(ptcOnlyCtx, true)).rejects.toThrow('no ACC-compatible agent preset entries')
+    await expect(setPresetAccEnabled(ptcOnlyCtx, 'preset-ptc', true)).rejects.toThrow('uses a PTC tool registry')
+    expect(ptcOnlyEdit).not.toHaveBeenCalled()
+
+    // 2) 混合 standard + 已被误关原生压缩的 PTC preset：全部接管只改 standard，全部/单独恢复允许还原 PTC。
+    const ctx = new Context()
+    const inheritedStandard = builtInConfig('standard')
+    const inheritedPtc = structuredClone(ptcRegistryPreset)
+    const entryStandard = {
+      options: { id: 'preset-standard', name: '@deepseek-ai/dsh-agent-preset', config: structuredClone(inheritedStandard) },
+    }
+    const entryPtcMisconfigured = {
+      options: {
+        id: 'preset-ptc',
+        name: '@deepseek-ai/dsh-agent-preset',
+        config: {
+          ...structuredClone(inheritedPtc),
+          plugins: [
+            { id: 'ptc-root', name: '@deepseek-ai/dsh-tool-registry-ptc' },
+            { id: 'cb', name: '@deepseek-ai/dsh-compaction-basic', config: { auto: false } },
+            { id: 'cc', name: '@deepseek-ai/dsh-command-compact', disabled: true },
+          ],
+        },
+      },
+    }
+    const edit = vi.fn(async (
+      entry: { options: { id?: string; config: Record<string, unknown> } },
+      change: (c: Record<string, unknown>, i: Record<string, unknown>) => Record<string, unknown>,
+    ) => {
+      const base = entry.options.id === 'preset-standard' ? structuredClone(inheritedStandard) : structuredClone(inheritedPtc)
+      entry.options.config = change(entry.options.config, base)
+    })
+    ctx.provide('configEditor', {
+      entries: () => [entryStandard, entryPtcMisconfigured],
+      configuration: () => [
+        { entry: entryStandard, inherited: structuredClone(inheritedStandard), override: {} },
+        { entry: entryPtcMisconfigured, inherited: structuredClone(inheritedPtc), override: {} },
+      ],
+      edit,
+    } as never)
+
+    const afterEnableAll = await setAllPresetsAccEnabled(ctx, true)
+    expect(edit).toHaveBeenCalledTimes(1)
+    expect(afterEnableAll).toMatchObject([
+      { entryId: 'preset-standard', accReady: true },
+      { entryId: 'preset-ptc', autoCompactionDisabled: true, manualCompactHidden: true, accReady: false, unsupportedReason: 'ptc' },
+    ])
+
+    // 单个恢复 PTC 原生压缩。
+    const afterRestorePtc = await setPresetAccEnabled(ctx, 'preset-ptc', false)
+    expect(afterRestorePtc[1]).toMatchObject({
+      entryId: 'preset-ptc',
+      autoCompactionDisabled: false,
+      manualCompactHidden: false,
+      accReady: false,
+      unsupportedReason: 'ptc',
+    })
+  })
 })

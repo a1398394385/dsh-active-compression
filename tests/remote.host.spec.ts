@@ -29,14 +29,29 @@ describe('AccCompactionRemote', () => {
         { id: 'cc', name: '@deepseek-ai/dsh-command-compact' },
       ],
     }
+    const inheritedPtc = {
+      id: 'ptc',
+      plugins: [
+        { id: 'ptc-root', name: '@deepseek-ai/dsh-tool-registry-ptc' },
+        { id: 'cb', name: '@deepseek-ai/dsh-compaction-basic' },
+        { id: 'cc', name: '@deepseek-ai/dsh-command-compact' },
+      ],
+    }
     const entry: { options: { id: string; name: string; config: Record<string, unknown> } } = {
       options: { id: 'preset-standard', name: '@deepseek-ai/dsh-agent-preset', config: structuredClone(inherited) },
     }
+    const ptcEntry: { options: { id: string; name: string; config: Record<string, unknown> } } = {
+      options: { id: 'preset-ptc', name: '@deepseek-ai/dsh-agent-preset', config: structuredClone(inheritedPtc) },
+    }
     ctx.provide('configEditor', {
-      entries: () => [entry],
-      configuration: () => [{ entry, inherited: structuredClone(inherited), override: {} }],
-      edit: async (_e: unknown, change: (c: Record<string, unknown>, i: Record<string, unknown>) => Record<string, unknown>) => {
-        entry.options.config = change(entry.options.config, structuredClone(inherited))
+      entries: () => [entry, ptcEntry],
+      configuration: () => [
+        { entry, inherited: structuredClone(inherited), override: {} },
+        { entry: ptcEntry, inherited: structuredClone(inheritedPtc), override: {} },
+      ],
+      edit: async (target: { options: { id: string; config: Record<string, unknown> } }, change: (c: Record<string, unknown>, i: Record<string, unknown>) => Record<string, unknown>) => {
+        const base = target.options.id === 'preset-standard' ? inherited : inheritedPtc
+        target.options.config = change(target.options.config, structuredClone(base))
       },
     } as never)
 
@@ -77,9 +92,19 @@ describe('AccCompactionRemote', () => {
     expect(usOverview.pricingAvailable).toBe(true)
     expect(usOverview.pricingVersion).toBe(99)
 
-    // Verify both generated Typert Zod codecs accept and preserve every snapshot field without stripping.
+    // Verify both generated Typert Zod codecs accept and preserve every snapshot field including unsupportedReason without stripping.
     const sampleWithRow = {
       ...usOverview,
+      presets: [
+        {
+          entryId: 'preset-ptc',
+          presetId: 'ptc',
+          autoCompactionDisabled: false,
+          manualCompactHidden: false,
+          accReady: false,
+          unsupportedReason: 'ptc' as const,
+        },
+      ],
       cache: [{
         sessionId: 's1', timestamp: 1_700_000_000_000, prompt: 2000, read: 1300,
         steadyPrompt: 1000, steadyRead: 950, firstPrompt: 1000, firstRead: 350, firstInput: 650, firstCount: 1,
@@ -128,6 +153,7 @@ describe('AccCompactionRemote', () => {
       const parsed = codec.safeParse(sampleWithRow)
       expect(parsed.success).toBe(true)
       expect(parsed.data).toMatchObject({
+        presets: [{ entryId: 'preset-ptc', unsupportedReason: 'ptc' }],
         cache: sampleWithRow.cache,
         savings: sampleWithRow.savings,
         currency: 'USD',
@@ -146,12 +172,15 @@ describe('AccCompactionRemote', () => {
     const enabled = await remote.setPresetsAccEnabled(true, '', new AbortController().signal)
     expect(enabled.allPresetsAccReady).toBe(true)
     expect(enabled.presets[0]?.accReady).toBe(true)
+    expect(enabled.presets[1]).toMatchObject({ accReady: false, unsupportedReason: 'ptc' })
 
     const restored = await remote.setPresetsAccEnabled(false, '', new AbortController().signal)
     expect(restored.allPresetsAccReady).toBe(false)
 
     const single = await remote.setPresetsAccEnabled(true, 'preset-standard', new AbortController().signal)
     expect(single.presets[0]?.accReady).toBe(true)
+    await expect(remote.setPresetsAccEnabled(true, 'preset-ptc', new AbortController().signal))
+      .rejects.toBeInstanceOf(RemoteError)
     await expect(remote.setPresetsAccEnabled(true, 'preset-missing', new AbortController().signal))
       .rejects.toBeInstanceOf(RemoteError)
 
