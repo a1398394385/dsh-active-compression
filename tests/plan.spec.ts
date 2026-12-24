@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { Config, paramsFor, resolveConfig } from '../src/config.ts'
 import {
+  ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS,
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
+  ACC_DEFAULT_REFERENCE_WINDOW_CAP,
   ACC_IMAGE_DEFAULTS,
   ACC_MANIFEST_RENDER_BUDGET_MIN,
   computeRoundPlan,
   computeSummaryBudget,
   computeTier,
-  milestoneFor,
+  effectiveReferenceWindow,
   tokenBudget,
   zoneLimitTokens,
 } from '../src/plan.ts'
@@ -24,23 +26,6 @@ describe('computeTier', () => {
     expect(computeTier(p.l2 + 1, p)).toBe('L2')
     expect(computeTier(p.l3, p)).toBe('L2')
     expect(computeTier(p.l3 + 1, p)).toBe('L3')
-  })
-})
-
-describe('milestoneFor', () => {
-  it('stays at 0 at or below L2 and outside a usable band', () => {
-    expect(milestoneFor(p.l2, p)).toBe(0)
-    expect(milestoneFor(p.l2 + 1, { ...p, milestoneSteps: 0 })).toBe(0)
-    expect(milestoneFor(p.l2 + 1, { ...p, l3: p.l2 })).toBe(0)
-  })
-
-  it('reports the highest crossed sub-line and saturates at the step count', () => {
-    const step = (p.l3 - p.l2) / 10
-    expect(milestoneFor(p.l2 + 1, p)).toBe(1)
-    expect(milestoneFor(Math.round(p.l2 + step), p)).toBe(1)
-    expect(milestoneFor(Math.round(p.l2 + 5 * step), p)).toBe(5)
-    expect(milestoneFor(p.l3, p)).toBe(10)
-    expect(milestoneFor(p.l3 + 500_000, p)).toBe(10)
   })
 })
 
@@ -78,11 +63,34 @@ describe('computeSummaryBudget', () => {
   })
 })
 
+describe('effectiveReferenceWindow', () => {
+  it('caps large windows while keeping smaller windows untouched', () => {
+    expect(effectiveReferenceWindow(128_000, 400)).toBe(128_000)
+    expect(effectiveReferenceWindow(400_000, 400)).toBe(400_000)
+    expect(effectiveReferenceWindow(1_000_000, 400)).toBe(400_000)
+  })
+
+  it('disables the cap when capKt is zero or non-positive', () => {
+    expect(effectiveReferenceWindow(1_000_000, 0)).toBe(1_000_000)
+    expect(effectiveReferenceWindow(1_000_000, -10)).toBe(1_000_000)
+    expect(effectiveReferenceWindow(1_000_000, Number.NaN)).toBe(1_000_000)
+  })
+
+  it('returns undefined when the model context window is unusable', () => {
+    for (const window of [undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(effectiveReferenceWindow(window, 400)).toBeUndefined()
+    }
+  })
+})
+
 describe('window-derived lines', () => {
-  it('derives the zone limit from the window', () => {
+  it('derives the zone limit from the effective reference window', () => {
     expect(zoneLimitTokens(100_001, p)).toBe(35_000)
+    expect(zoneLimitTokens(1_000_000, p)).toBe(350_000)
+    expect(zoneLimitTokens(1_000_000, { ...p, referenceWindowCap: 400 })).toBe(140_000)
+    expect(zoneLimitTokens(1_000_000, { ...p, referenceWindowCap: 0 })).toBe(350_000)
     expect(zoneLimitTokens(undefined, p)).toBe(0)
-    expect(zoneLimitTokens(100_001, { ...p, zoneLimitUnit: 'fixed', zoneLimitRatio: 35 })).toBe(35_000)
+    expect(zoneLimitTokens(1_000_000, { ...p, zoneLimitUnit: 'fixed', zoneLimitRatio: 35 })).toBe(35_000)
     expect(zoneLimitTokens(undefined, { ...p, zoneLimitUnit: 'fixed', zoneLimitRatio: 35 })).toBe(35_000)
   })
 })
@@ -116,7 +124,7 @@ function plainValues(config: Record<string, unknown>): Record<string, unknown> {
 describe('configuration', () => {
   it('marks every field volatile so the settings form can project it', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
-    expect(Object.keys(dict)).toHaveLength(29)
+    expect(Object.keys(dict)).toHaveLength(30)
     expect(Object.entries(dict).filter(([, node]) => node.meta?.volatile !== true)).toEqual([])
   })
 
@@ -137,14 +145,15 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: undefined,
       summaryBudgetMaxUnit: 'percent',
+      referenceWindowCap: undefined,
       losslessToolArchive: false,
+      ingressOffloadTokens: undefined,
       manifestRenderBudget: undefined,
       summaryDivisor: ACC_DEFAULT_PARAMS.summaryDivisor,
       tailTurns: undefined,
       tailTokens: undefined,
       tailTokensUnit: 'percent',
       tailUserMessages: undefined,
-      milestoneSteps: undefined,
       zoneLimitRatio: undefined,
       zoneLimitUnit: 'percent',
       imageCompression: ACC_IMAGE_DEFAULTS.enabled,
@@ -168,12 +177,13 @@ describe('configuration', () => {
       minCompressUnit: 'percent',
       summaryBudgetMax: ACC_DEFAULT_PERCENT_PARAMS.summaryBudgetMax,
       summaryBudgetMaxUnit: 'percent',
+      referenceWindowCap: ACC_DEFAULT_REFERENCE_WINDOW_CAP,
+      ingressOffloadTokens: ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS,
       manifestRenderBudget: 12_000,
       tailTokens: ACC_DEFAULT_PERCENT_PARAMS.tailTokens,
       tailTokensUnit: 'percent',
       tailTurns: ACC_DEFAULT_PARAMS.tailTurns,
       tailUserMessages: ACC_DEFAULT_PARAMS.tailUserMessages,
-      milestoneSteps: ACC_DEFAULT_PARAMS.milestoneSteps,
       zoneLimitRatio: ACC_DEFAULT_PERCENT_PARAMS.zoneLimitRatio,
       imageCompression: ACC_IMAGE_DEFAULTS.enabled,
       imageMaxDimension: ACC_IMAGE_DEFAULTS.maxDimension,
@@ -196,6 +206,23 @@ describe('configuration', () => {
       imageCompression: false,
       imageMaxDimension: 1280,
     })
+  })
+
+  it('ignores removed legacy fields (milestoneSteps, idleColdCacheMinutes) without failing load', () => {
+    const legacy = { milestoneSteps: 0, idleColdCacheMinutes: 30, l1: 25 } as Record<string, unknown>
+    const parsed = plainValues(Config(legacy) as unknown as Record<string, unknown>)
+    expect(parsed).toMatchObject({ l1: 25 })
+    const resolved = resolveConfig(legacy as Config)
+    expect(resolved).not.toHaveProperty('milestoneSteps')
+    expect(resolved).not.toHaveProperty('idleColdCacheMinutes')
+  })
+
+  it('caps L3 effective budget by real window and referenceWindowCap (A02)', () => {
+    const small = resolveConfig({ l3: 170, l3Unit: 'fixed' })
+    expect(paramsFor(small, 200_000).l3).toBe(160_000)
+
+    const capped = resolveConfig({ referenceWindowCap: 400, l3: 80, l3Unit: 'percent' })
+    expect(paramsFor(capped, 1_000_000).l3).toBe(320_000)
   })
 
   it('orders tier lines by capping lower lines instead of rejecting input', () => {
@@ -278,5 +305,52 @@ describe('configuration', () => {
 
     const fixedOver = resolveConfig({ l1Unit: 'fixed', l2Unit: 'fixed', l3Unit: 'fixed', l1: 200, l2: 400, l3: 600 })
     expect(paramsFor(fixedOver, 100_000)).toMatchObject({ l1: 80_000, l2: 80_000, l3: 80_000 })
+  })
+
+  it('disables referenceWindowCap by default and caps percent-based thresholds when set while keeping L3 hard guard on real window and fixed values un-capped', () => {
+    const defaults = resolveConfig({})
+    expect(paramsFor(defaults, 1_000_000)).toMatchObject({
+      referenceWindowCap: 0,
+      l1: 250_000,
+      l2: 500_000,
+      l3: 800_000,
+      target: 100_000,
+      minCompress: 150_000,
+      summaryBudgetMax: 10_000,
+      tailTokens: 10_000,
+    })
+    expect(zoneLimitTokens(1_000_000, paramsFor(defaults, 1_000_000))).toBe(350_000)
+
+    const capped = resolveConfig({ referenceWindowCap: 400 })
+    expect(paramsFor(capped, 1_000_000)).toMatchObject({
+      referenceWindowCap: 400,
+      l1: 100_000,
+      l2: 200_000,
+      l3: 320_000,
+      target: 40_000,
+      minCompress: 60_000,
+      summaryBudgetMax: 4_000,
+      tailTokens: 4_000,
+    })
+    expect(zoneLimitTokens(1_000_000, paramsFor(capped, 1_000_000))).toBe(140_000)
+
+    // 显式 fixed 单位不受 referenceWindowCap 封顶，且 l3 80% 护栏仍锚定真实窗口。
+    const fixedOnSmall = resolveConfig({ l3Unit: 'fixed', l3: 150 })
+    expect(paramsFor(fixedOnSmall, 128_000).l3).toBe(102_400)
+
+    const fixedOnLarge = resolveConfig({ l1Unit: 'fixed', l2Unit: 'fixed', l3Unit: 'fixed', l1: 200, l2: 400, l3: 600 })
+    expect(paramsFor(fixedOnLarge, 1_000_000)).toMatchObject({ l1: 200_000, l2: 400_000, l3: 600_000 })
+
+    // Invalid windows (0 / NaN) leave L3 hardCap infinite and match effectiveReferenceWindow/tokenBudget fallback.
+    for (const badWindow of [0, Number.NaN, -10]) {
+      expect(paramsFor(fixedOnLarge, badWindow)).toMatchObject({ l1: 200_000, l2: 400_000, l3: 600_000 })
+    }
+  })
+
+  it('rejects negative and fractional values on integer config fields', () => {
+    expect(() => Config({ l1: -1 })).toThrow()
+    expect(() => Config({ l1: 1.5 })).toThrow()
+    expect(() => Config({ ingressOffloadTokens: -1 })).toThrow()
+    expect(() => Config({ ingressOffloadTokens: 1.5 })).toThrow()
   })
 })

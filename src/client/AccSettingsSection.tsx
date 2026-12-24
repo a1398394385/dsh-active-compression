@@ -62,10 +62,11 @@ type Translate = AccSettingsSectionProps['t']
 type UnitKey = 'unitTokens' | 'unitKT' | 'unitPercent' | 'unitTurns' | 'unitItems' | 'unitWindowShare' | 'unitPx' | 'unitKB'
 
 const FIELD_UNITS: Partial<Record<AccConfigField, UnitKey>> = {
+  referenceWindowCap: 'unitKT',
+  ingressOffloadTokens: 'unitTokens',
   manifestRenderBudget: 'unitTokens',
   tailTurns: 'unitTurns',
   tailUserMessages: 'unitItems',
-  milestoneSteps: 'unitItems',
   imageMaxDimension: 'unitPx',
   imageTargetKB: 'unitKB',
   imageMaxKB: 'unitKB',
@@ -263,8 +264,9 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
   )
 
   const busy = state.loading || state.toggling
-  const canToggle = snapshot !== null && snapshot.writable && snapshot.presets.length > 0 && !busy
   const nextEnableAcc = snapshot === null ? true : !snapshot.allPresetsAccReady
+  const hasSupportedPresets = snapshot !== null && snapshot.presets.some(p => p.unsupportedReason === undefined)
+  const canToggleAll = snapshot !== null && snapshot.writable && !busy && (nextEnableAcc ? hasSupportedPresets : snapshot.presets.length > 0)
   const fieldDisabled = !config.shell.available || !config.shell.writable || config.shell.saving
   const displayCurrency = snapshot?.currency ?? 'CNY'
   const displayExchangeRate = snapshot?.usdExchangeRate ?? 7
@@ -333,7 +335,7 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
                   <Button
                     size="sm"
                     variant={nextEnableAcc ? 'primary' : 'outline'}
-                    disabled={!canToggle}
+                    disabled={!canToggleAll}
                     onClick={() => { void toggleAllPresets(nextEnableAcc) }}
                   >
                     {state.toggling
@@ -350,27 +352,34 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
               <p className={css.muted}>{t('noPresetsNotice')}</p>
             ) : (
               <ul className={css.presetList}>
-                {snapshot.presets.map(preset => (
-                  <li key={preset.entryId} className={css.presetRow} data-acc-preset-id={preset.presetId}>
-                    <span className={css.presetName}>{preset.name ?? preset.presetId}</span>
-                    <span className={css.presetTags}>
-                      <Tag tone={preset.autoCompactionDisabled ? 'info' : 'warning'}>
-                        {t(preset.autoCompactionDisabled ? 'presetAutoOff' : 'presetAutoOn')}
-                      </Tag>
-                      <Tag tone={preset.manualCompactHidden ? 'info' : 'warning'}>
-                        {t(preset.manualCompactHidden ? 'presetCompactHidden' : 'presetCompactVisible')}
-                      </Tag>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!canToggle}
-                        onClick={() => { void togglePreset(preset.entryId, !preset.accReady) }}
-                      >
-                        {t(preset.accReady ? 'presetRestoreBtn' : 'presetEnableBtn')}
-                      </Button>
-                    </span>
-                  </li>
-                ))}
+                {snapshot.presets.map((preset) => {
+                  const isPtc = preset.unsupportedReason === 'ptc'
+                  const canRestorePtc = isPtc && (preset.autoCompactionDisabled || preset.manualCompactHidden)
+                  const rowActionEnableAcc = isPtc ? false : !preset.accReady
+                  const rowActionDisabled = !snapshot.writable || busy || (isPtc && !canRestorePtc)
+                  return (
+                    <li key={preset.entryId} className={css.presetRow} data-acc-preset-id={preset.presetId}>
+                      <span className={css.presetName}>{preset.name ?? preset.presetId}</span>
+                      <span className={css.presetTags}>
+                        {isPtc ? <Tag tone="warning">{t('presetUnsupportedPtc')}</Tag> : null}
+                        <Tag tone={preset.autoCompactionDisabled ? 'info' : 'warning'}>
+                          {t(preset.autoCompactionDisabled ? 'presetAutoOff' : 'presetAutoOn')}
+                        </Tag>
+                        <Tag tone={preset.manualCompactHidden ? 'info' : 'warning'}>
+                          {t(preset.manualCompactHidden ? 'presetCompactHidden' : 'presetCompactVisible')}
+                        </Tag>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={rowActionDisabled}
+                          onClick={() => { void togglePreset(preset.entryId, rowActionEnableAcc) }}
+                        >
+                          {t(canRestorePtc || (!isPtc && preset.accReady) ? 'presetRestoreBtn' : 'presetEnableBtn')}
+                        </Button>
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
 

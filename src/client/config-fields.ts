@@ -4,7 +4,14 @@
  * @module
  */
 
-import { ACC_DEFAULT_PARAMS, ACC_DEFAULT_PERCENT_PARAMS, ACC_IMAGE_DEFAULTS, type AccParams, type TokenUnit } from '../plan.ts'
+import {
+  ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS,
+  ACC_DEFAULT_PARAMS,
+  ACC_DEFAULT_PERCENT_PARAMS,
+  ACC_IMAGE_DEFAULTS,
+  type AccParams,
+  type TokenUnit,
+} from '../plan.ts'
 import type { AccCompactionLocaleKey } from './locales.ts'
 
 /** 设置页可编辑的部署配置字段。 */
@@ -24,13 +31,14 @@ export type AccConfigField =
   | 'minCompressUnit'
   | 'summaryBudgetMax'
   | 'summaryBudgetMaxUnit'
+  | 'referenceWindowCap'
   | 'losslessToolArchive'
+  | 'ingressOffloadTokens'
   | 'manifestRenderBudget'
   | 'tailTurns'
   | 'tailTokens'
   | 'tailTokensUnit'
   | 'tailUserMessages'
-  | 'milestoneSteps'
   | 'zoneLimitRatio'
   | 'zoneLimitUnit'
   | 'imageCompression'
@@ -134,12 +142,26 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
     titleKey: 'groupBudget',
     fields: [
       {
+        field: 'referenceWindowCap',
+        kind: 'number',
+        defaults: defaultsOf('referenceWindowCap'),
+        labelKey: 'fieldReferenceWindowCapLabel',
+        hintKey: 'fieldReferenceWindowCapHint',
+      },
+      {
         field: 'losslessToolArchive',
         kind: 'boolean',
         labelKey: 'fieldLosslessToolArchiveLabel',
         hintKey: 'fieldLosslessToolArchiveHint',
         trueLabelKey: 'choiceImageOn',
         falseLabelKey: 'choiceImageOff',
+      },
+      {
+        field: 'ingressOffloadTokens',
+        kind: 'number',
+        defaults: { percent: ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS, fixed: ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS },
+        labelKey: 'fieldIngressOffloadTokensLabel',
+        hintKey: 'fieldIngressOffloadTokensHint',
       },
       { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
       { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
@@ -160,7 +182,6 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
     id: 'guard',
     titleKey: 'groupGuard',
     fields: [
-      { field: 'milestoneSteps', kind: 'number', defaults: defaultsOf('milestoneSteps'), labelKey: 'fieldMilestoneStepsLabel', hintKey: 'fieldMilestoneStepsHint' },
       { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', defaults: defaultsOf('zoneLimitRatio'), labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
     ],
   },

@@ -2,6 +2,11 @@
  * 测试夹具：带 ACC 投影的会话、可控窗口与用量的假 adapter、真实 agent 栈的挂载。
  */
 
+import { rmSync } from 'node:fs'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -297,7 +302,33 @@ export interface MountOptions {
   compaction?: BasicCompactionConfig
   /** 装配 ACC 之前执行的额外挂载。 */
   before?: (ctx: Context) => Promise<void>
+  /** 自定义 `$DSH_HOME`；省略时为每次挂载创建独立临时目录并隔离宿主 `~/.dsh`。 */
+  dshHome?: string
+  /** 预写入 `cache/active-compression/pricing.ccsa.json` 的定价表；省略时写入最小合法空表避免联网。 */
+  pricingFeed?: Record<string, unknown>
 }
+
+const mountedContexts: Context[] = []
+const mountedTempDirs: string[] = []
+
+afterEach(async () => {
+  const contexts = mountedContexts.splice(0)
+  for (const ctx of contexts) {
+    try {
+      await ctx.fiber.dispose()
+    } catch {
+      // 单条释放失败不阻断后续上下文与临时目录清理。
+    }
+  }
+  const dirs = mountedTempDirs.splice(0)
+  for (const dir of dirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // 单目录清理失败不阻断其余目录清理。
+    }
+  }
+})
 
 /**
  * 挂载真实 agent 栈：关闭自动压缩的 compaction-basic、ACC 插件与一个假 adapter。
@@ -306,7 +337,22 @@ export interface MountOptions {
  * @returns 可驱动 agent 的夹具。
  */
 export async function mountAcc(script: Script, options: MountOptions = {}): Promise<Harness> {
+  const tempDir = options.dshHome === undefined
+    ? await mkdtemp(join(tmpdir(), 'acc-test-dsh-'))
+    : undefined
+  if (tempDir !== undefined) mountedTempDirs.push(tempDir)
+  const home = options.dshHome ?? tempDir!
+  const feed = options.pricingFeed ?? (tempDir !== undefined
+    ? { version: 1, updatedAt: Date.now(), currency: 'RMB', usdExchangeRate: 7, models: [] }
+    : undefined)
+  if (feed !== undefined) {
+    const cacheDir = join(home, 'cache', 'active-compression')
+    await mkdir(cacheDir, { recursive: true })
+    await writeFile(join(cacheDir, 'pricing.ccsa.json'), JSON.stringify(feed))
+  }
+
   const ctx = new Context()
+  mountedContexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TokenMeter)
@@ -314,7 +360,7 @@ export async function mountAcc(script: Script, options: MountOptions = {}): Prom
   ctx.llm.registerAdapter([PROVIDER], adapter)
   await ctx.plugin(BasicCompactionEngine, { auto: false, ...options.compaction })
   if (options.before !== undefined) await options.before(ctx)
-  await ctx.plugin(acc, Object.assign({}, SMALL_LINES, options.config))
+  await ctx.plugin(acc, Object.assign({}, SMALL_LINES, options.config, { pricingDshHome: home }))
   return {
     ctx,
     adapter,

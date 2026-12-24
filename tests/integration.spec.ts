@@ -9,22 +9,37 @@ import * as commandCompact from '@deepseek-ai/dsh-command-compact'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, type GenerateOptions, type Message, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import { checkSessionLog, type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
-import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
+import { defineTool, type PostToolDecision, type PreToolDecision, type ToolRegistry } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { resolveConfig, type Config } from '../src/config.ts'
 import { FORCED_COMPRESSION_INSTRUCTION, PENDING_STRONG_NOTE } from '../src/hint.ts'
-import { ACC_CONTEXT_BUDGET_PROMPT } from '../src/prompt.ts'
-import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema, type AccCompressData } from '../src/projection.ts'
-import { compressContext, decideNotices, freshManifest, runtimeOf, statusText, takeSnapshot, type AccSnapshot } from '../src/runtime.ts'
+import { ACC_INGRESS_PREVIEW_MARKER } from '../src/ingress.ts'
+import { AccPricingStore } from '../src/pricing-store.ts'
+import { ACC_ARCHIVE_PROMPT_ADDENDUM, ACC_CONTEXT_BUDGET_PROMPT } from '../src/prompt.ts'
 import {
+  ACC_COMPRESS_RECORD_TYPE,
+  ACC_INGRESS_ARCHIVE_RECORD_TYPE,
+  accCompressDataSchema,
+  accIngressArchiveDataSchema,
+  type AccCompressData,
+} from '../src/projection.ts'
+import { ACC_FALLBACK_COOLDOWN_STEPS, compressContext, decideNotices, freshManifest, runtimeOf, statusText, takeSnapshot, type AccSnapshot } from '../src/runtime.ts'
+import { concurrentCompressReason } from '../src/tools.ts'
+import {
+  MODEL,
+  PROVIDER,
   ROUTE,
   bulk,
   createSession,
   foldOf,
   mountAcc,
+  reportedUsage,
   resultText,
   textReply,
   toolReply,
@@ -290,20 +305,24 @@ describe('the model-driven chain', () => {
     expect(bodyTextsOf(agent.session).join('\n')).not.toContain('PROMPT_A')
   })
 
-  it('injects one hint when crossing each L2 milestone line, and nothing after', async () => {
-    const h = await mountAcc([textReply('r1'), textReply('r2'), textReply('r3'), textReply('r4')], {
-      config: Object.assign({}, ACTIVE, { l2: 1, l3: 5, milestoneSteps: 2 }),
+  it('triggers L2 compression check and periodic reminders instead of legacy milestones', async () => {
+    const h = await mountAcc([
+      textReply('r1', () => ({ inputTokens: 1_500, outputTokens: 4 })),
+      textReply('r2', () => ({ inputTokens: 1_800, outputTokens: 4 })),
+      textReply('r3', () => ({ inputTokens: 1_900, outputTokens: 4 })),
+      textReply('r4', () => ({ inputTokens: 2_000, outputTokens: 4 })),
+    ], {
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 1, l3: 5, tailTurns: 1, tailTokens: 0 }),
     })
-    const agent = await h.agent('milestones')
-    await h.say(agent, bulk('PROMPT_A ', 2_000))
-    await h.say(agent, bulk('PROMPT_B ', 1_000))
+    const agent = await h.agent('l2-checks')
+    await h.say(agent, bulk('PROMPT_A ', 600))
+    await h.say(agent, bulk('PROMPT_B ', 600))
     await h.say(agent, 'small')
     await h.say(agent, 'small again')
 
     const hints = hintsOf(agent.session)
-    expect(hints).toHaveLength(2)
-    expect(hints[0]).toContain('milestone=1/2')
-    expect(hints[1]).toContain('milestone=2/2')
+    expect(hints.some(text => text.includes('[compression check]'))).toBe(true)
+    expect(hints.join('\n')).not.toContain('milestone=')
     expect(hints.join('\n')).not.toContain(FORCED_COMPRESSION_INSTRUCTION)
   })
 
@@ -327,8 +346,9 @@ describe('the model-driven chain', () => {
     const panel = statusText(after, runtime, false)
     expect(panel).toContain('compress=strong')
     expect(panel).toContain(PENDING_STRONG_NOTE)
-    // 待强力是纯派生状态：不注入任何提示。
-    expect(decideNotices(after, runtime, 5)).toEqual([])
+    // 待强力是纯派生状态：不注入行动指令。
+    const notices = decideNotices(after, runtime)
+    expect(notices.every(text => !text.includes('Pending strong') && !text.includes('[compression check]') && !text.includes('[context pressure]'))).toBe(true)
   })
 })
 
@@ -366,13 +386,16 @@ describe('escalation', () => {
     await h.say(agent, 'now')
 
     const hints = hintsOf(agent.session)
-    // 通牒两条（提示与清单）；每个强制 step 各两条，压缩成功后的请求不再注入。
-    expect(hints).toHaveLength(12)
-    expect(hints[0]).toContain('tier=L3')
-    expect(hints[2]).toContain(FORCED_COMPRESSION_INSTRUCTION)
-    expect(hints[3]).toMatch(/^\[context-status\] tier=/)
-    expect(hints[4]).toContain(FORCED_COMPRESSION_INSTRUCTION)
-    expect(hints[6]).toContain(FORCED_COMPRESSION_INSTRUCTION)
+    const actionHints = hints.filter(text => !/^\[context: [^\]]+\]$/.test(text))
+    expect(actionHints).toHaveLength(12)
+    expect(actionHints[0]).toMatch(/^\[context: \d+K?\/\d+K?\]\n\[compress-hint\] tier=L3/)
+    expect(actionHints[0]).not.toContain('Call context_status now')
+    expect(actionHints[1]).toMatch(/^\[context-status\] tier=L3/)
+    expect(actionHints[2]).toMatch(/^\[context: \d+K?\/\d+K?\]\n\[compress-hint\]/)
+    expect(actionHints[2]).toContain(FORCED_COMPRESSION_INSTRUCTION)
+    expect(actionHints[3]).toMatch(/^\[context-status\] tier=/)
+    expect(actionHints[4]).toContain(FORCED_COMPRESSION_INSTRUCTION)
+    expect(actionHints[6]).toContain(FORCED_COMPRESSION_INSTRUCTION)
     const [first, compress, second] = callsOf(agent.session)
     expect(first).toMatchObject({ callId: 'e1', code: 'ACC_FORCED_ROUND' })
     expect(first?.text).toContain('Level-3 forced round')
@@ -396,7 +419,7 @@ describe('escalation', () => {
     await h.say(agent, 'small again')
 
     expect(runtime).toMatchObject({ forced: false, failures: 0, ultimatumShown: false, fallback: false })
-    expect(hintsOf(agent.session)).toEqual([])
+    expect(hintsOf(agent.session).filter(text => !/^\[context: [^\]]+\]$/.test(text))).toEqual([])
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
     expect(seen).toHaveLength(2)
   })
@@ -434,7 +457,7 @@ describe('escalation', () => {
       expect(agent.session.deriveMessages().some(message => message.source.kind === 'compact-checkpoint')).toBe(true)
     })
 
-    expect(loggedHints(agent.session).filter(text => text.startsWith('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
+    expect(loggedHints(agent.session).filter(text => text.includes('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
     // 六次对话请求之后，compaction-basic 的摘要请求走同一个 adapter 的下一条脚本。
     expect(seen).toHaveLength(7)
     // 后备成功后 ACC 继续工作：下一个请求仍带着两个工具。
@@ -472,18 +495,21 @@ describe('escalation', () => {
   it('keeps fallback armed while native pressure stays below its threshold', async () => {
     const seen: GenerateOptions[] = []
     const h = await mountAcc(Array.from({ length: 12 }, () => recorder(seen)), {
-      config: Object.assign({}, ACTIVE, { l2: 1, l3: 1 }),
+      config: Object.assign({}, ACTIVE, { l2: 1, l3: 1, tailTurns: 1, tailTokens: 1 }),
       compaction: { thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
     })
     const agent = await h.agent('fallback-low-native')
-    await h.say(agent, bulk('PROMPT_A ', 1_000))
+    await h.say(agent, bulk('PROMPT_A ', 1_200))
+    await h.say(agent, bulk('PROMPT_B ', 1_200))
     runtimeOf(agent.session).forced = true
     for (const prompt of ['two', 'three', 'four']) await h.say(agent, prompt)
 
     await vi.waitFor(() => { expect(runtimeOf(agent.session).fallback).toBe(true) })
+    expect(runtimeOf(agent.session).fallbackSteps).toBe(0)
     const hints = hintsOf(agent.session).length
     await h.say(agent, 'still small')
     expect(runtimeOf(agent.session).fallback).toBe(true)
+    expect(runtimeOf(agent.session).fallbackSteps).toBe(1)
     expect(hintsOf(agent.session)).toHaveLength(hints)
   })
 
@@ -514,7 +540,7 @@ describe('escalation', () => {
     expect(runtimeOf(agent.session).fallback).toBe(true)
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
     // fallback 期间不注入 ACC 提示：压缩权已经交给底座。
-    expect(hintsOf(agent.session).filter(text => text.startsWith('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
+    expect(hintsOf(agent.session).filter(text => text.includes('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
   })
 
   it('hands over to native compaction on the next step after a provider overflow without injecting hints', async () => {
@@ -534,12 +560,129 @@ describe('escalation', () => {
     await h.say(agent, bulk('PROMPT_A ', 2_000))
     await h.say(agent, bulk('PROMPT_B ', 2_000))
 
-    expect(hintsOf(agent.session)).toEqual([])
+    expect(hintsOf(agent.session).filter(text => !/^\[context: [^\]]+\]$/.test(text))).toEqual([])
     expect(runtimeOf(agent.session)).toMatchObject({
       forced: false,
       fallback: true,
       overflowed: true,
     })
+  })
+
+  it('recovers via native context-overflow trigger when overflowed even below pressure threshold, and stays in fallback when null', async () => {
+    // 1. 本地用量远低于原生 thresholdRatio (0.99 * 8000 ≈ 7920)，真实超窗后走 'context-overflow' 成功恢复。
+    const spy = vi.spyOn(BasicCompactionEngine.prototype, 'compactIfNeeded')
+    const h = await mountAcc([
+      textReply('turn 1 ok'),
+      () => [
+        { type: 'block-start', index: 0, blockType: 'text' },
+        { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+      ],
+      textReply('OVERFLOW_RECOVERED'),
+      textReply('after overflow'),
+    ], {
+      config: ACTIVE,
+      compaction: { thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const agent = await h.agent('overflow-recover')
+    await h.say(agent, bulk('PROMPT_A ', 300))
+    await h.say(agent, bulk('PROMPT_B ', 300))
+    expect(runtimeOf(agent.session)).toMatchObject({ fallback: true, overflowed: true })
+
+    await h.say(agent, 'recover now')
+    expect(spy).toHaveBeenCalledWith(agent, 'context-overflow', expect.any(AbortSignal))
+    expect(agent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    expect(runtimeOf(agent.session)).toMatchObject({ fallback: false, overflowed: false })
+    spy.mockRestore()
+
+    // 2. 若原生 context-overflow 返回 null，即使超过冷却步数也不提前退出 fallback。
+    const nullSpy = vi.spyOn(BasicCompactionEngine.prototype, 'compactIfNeeded').mockResolvedValue(null)
+    const hNull = await mountAcc([
+      textReply('seed'),
+      () => [
+        { type: 'block-start', index: 0, blockType: 'text' },
+        { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+      ],
+      ...Array.from({ length: ACC_FALLBACK_COOLDOWN_STEPS + 2 }, () => textReply('still ok')),
+    ], {
+      config: ACTIVE,
+      compaction: { thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const agentNull = await hNull.agent('overflow-null-stays')
+    await hNull.say(agentNull, 'turn 1')
+    await hNull.say(agentNull, 'turn 2 overflow')
+    for (let step = 0; step < ACC_FALLBACK_COOLDOWN_STEPS + 1; step += 1) {
+      await hNull.say(agentNull, `step ${step}`)
+      expect(runtimeOf(agentNull.session)).toMatchObject({ fallback: true, fallbackSteps: 0, overflowed: true })
+    }
+    expect(nullSpy).toHaveBeenCalledWith(agentNull, 'context-overflow', expect.any(AbortSignal))
+    nullSpy.mockRestore()
+  })
+
+  it('exits non-overflow fallback after ACC_FALLBACK_COOLDOWN_STEPS on a 1M model capped at 400K', async () => {
+    const seen: GenerateOptions[] = []
+    const reply = (options: GenerateOptions): StreamChunk[] => {
+      seen.push(options)
+      return textReply('ok', () => ({ inputTokens: 330_000, outputTokens: 8 }))(options)
+    }
+    const h = await mountAcc(Array.from({ length: 16 }, () => reply), {
+      config: {
+        referenceWindowCap: 400,
+        l1: 25, l1Unit: 'percent',
+        l2: 50, l2Unit: 'percent',
+        l3: 80, l3Unit: 'percent',
+        target: 10, targetUnit: 'percent',
+        minCompress: 15, minCompressUnit: 'percent',
+        tailTurns: 1,
+        tailTokens: 0, tailTokensUnit: 'fixed',
+      },
+      contextWindow: 1_000_000,
+      compaction: { thresholdRatio: 0.8, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const agent = await h.agent('fallback-cooldown-1m')
+    await h.say(agent, bulk('PROMPT_A ', 2_000))
+    // 通牒 + 进入强制轮 + 3 次强制失败（进入 fallback 的当前步不计入冷却步数）。
+    for (const prompt of ['ultimatum', 'f1', 'f2', 'f3', 'f4']) await h.say(agent, prompt)
+
+    const runtime = runtimeOf(agent.session)
+    expect(runtime).toMatchObject({ fallback: true, fallbackSteps: 0, overflowed: false })
+
+    // 前 ACC_FALLBACK_COOLDOWN_STEPS - 1 步保持 fallback 冷却，不注入 ACC 提示。
+    const hintsBeforeCooldown = hintsOf(agent.session).length
+    for (let step = 1; step < ACC_FALLBACK_COOLDOWN_STEPS; step += 1) {
+      await h.say(agent, `cool-${step}`)
+      expect(runtime).toMatchObject({ fallback: true, fallbackSteps: step })
+      expect(hintsOf(agent.session)).toHaveLength(hintsBeforeCooldown)
+    }
+
+    // 达到冷却上限后自动退出 fallback，立即恢复 ACC 判定并再次发出通牒。
+    await h.say(agent, `cool-${ACC_FALLBACK_COOLDOWN_STEPS}`)
+    expect(runtime).toMatchObject({
+      fallback: false,
+      fallbackSteps: 0,
+      failures: 0,
+      forced: false,
+      ultimatumShown: true,
+    })
+    expect(hintsOf(agent.session).length).toBeGreaterThan(hintsBeforeCooldown)
+  })
+
+  it('never exits fallback early when overflowed is true even if native compaction returns null', async () => {
+    const h = await mountAcc(Array.from({ length: 12 }, () => textReply('ok')), {
+      config: ACTIVE,
+      compaction: { thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const agent = await h.agent('overflow-sticky-fallback')
+    await h.say(agent, 'seed')
+
+    const runtime = runtimeOf(agent.session)
+    runtime.overflowed = true
+    runtime.fallback = true
+    runtime.fallbackSteps = 0
+
+    for (let step = 0; step < ACC_FALLBACK_COOLDOWN_STEPS + 2; step += 1) {
+      await h.say(agent, `after-overflow-${step}`)
+      expect(runtime).toMatchObject({ fallback: true, fallbackSteps: 0, overflowed: true })
+    }
   })
 
 })
@@ -826,5 +969,1236 @@ describe('invariants', () => {
     expect(reason?.kind).toBe('completed')
     expect(toolsOf(standbySeen[0])).toEqual([])
     expect(hintsOf(standbyAgent.session)).toEqual([])
+  })
+
+  it('stands down automatically on a PTC root registry (exposing only run_code) and under tools.restrict', async () => {
+    const runCodeTool = defineTool({
+      name: 'run_code',
+      description: 'Runs a PTC program.',
+      parameters: { code: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return `ran:${args.code}` },
+    })
+    const ptcSeen: GenerateOptions[] = []
+    const ptcHost = await mountAcc([
+      toolReply('rc1', 'run_code', { code: '1+1' }),
+      recorder(ptcSeen),
+    ], {
+      config: ACTIVE,
+    })
+    const ptcAgent = await ptcHost.agent('ptc-root-agent')
+    // 仅暴露 run_code 的 PTC 根注册表挂载在 agent 子作用域：include() 收到的工具仅作内部绑定，不向模型直接暴露。
+    const ptcRoot: ToolRegistry = {
+      include: () => () => {},
+      get: name => (name === 'run_code' ? runCodeTool : undefined),
+      getAll: () => [runCodeTool],
+    }
+    ptcAgent.ctx.tools.setRoot(ptcRoot)
+    expect(ptcHost.ctx.tools.getAll(ptcAgent).map(t => t.name)).toEqual(['run_code'])
+    const ptcAssembly = await ptcHost.ctx.systemPrompt.assemble({ agent: ptcAgent, scope: ptcAgent })
+    expect(ptcAssembly.sections.find(section => section.name === 'acc:context-budget')?.text).toBe('')
+    runtimeOf(ptcAgent.session).forced = true
+    await ptcHost.say(ptcAgent, 'run ptc')
+    expect(callsOf(ptcAgent.session)).toEqual([{ callId: 'rc1', text: 'ran:1+1', code: undefined }])
+    expect(toolsOf(ptcSeen.at(-1))).toEqual(['run_code'])
+    expect(hintsOf(ptcAgent.session)).toEqual([])
+
+    // 原生根下若通过 tools.restrict 屏蔽 compress_context，ACC 同样让位且不锁死强制轮。
+    const restrictedSeen: GenerateOptions[] = []
+    const restrictedHost = await mountAcc([
+      toolReply('e1', 'echo', { text: 'ok' }),
+      recorder(restrictedSeen),
+    ], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        ctx.tools.register(echo)
+      },
+    })
+    const restrictedAgent = await restrictedHost.agent('restricted-agent')
+    expect(restrictedHost.ctx.tools.getAll(restrictedAgent).map(t => t.name)).toEqual(
+      expect.arrayContaining(['context_status', 'compress_context', 'echo']),
+    )
+    restrictedAgent.ctx.tools.restrict({ deny: ['compress_context'] })
+    expect(restrictedHost.ctx.tools.getAll(restrictedAgent).map(t => t.name)).not.toContain('compress_context')
+    expect(restrictedHost.ctx.tools.getAll(restrictedAgent).map(t => t.name)).not.toContain('context_status')
+    const restrictedAssembly = await restrictedHost.ctx.systemPrompt.assemble({ agent: restrictedAgent, scope: restrictedAgent })
+    expect(restrictedAssembly.sections.find(section => section.name === 'acc:context-budget')?.text).toBe('')
+    runtimeOf(restrictedAgent.session).forced = true
+    await restrictedHost.say(restrictedAgent, 'run echo')
+    expect(callsOf(restrictedAgent.session)).toEqual([{ callId: 'e1', text: 'ok', code: undefined }])
+    expect(hintsOf(restrictedAgent.session)).toEqual([])
+  })
+
+  it('relays pressure compaction and overflow recovery to native BasicCompactionEngine when ACC tools are unreachable', async () => {
+    const runCodeTool = defineTool({
+      name: 'run_code',
+      description: 'Runs a PTC program.',
+      parameters: { code: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return `ran:${args.code}` },
+    })
+
+    // 1) PTC 根注册表会话：关闭原生 auto 后由 ACC 代为接力，高压触发原生 compactIfNeeded('pressure')，超窗触发 compactIfNeeded('context-overflow') + retry。
+    const ptcScript = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') return textReply('PTC_NATIVE_SUMMARY')(options)
+      const last = options.messages.at(-1)
+      const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+      if (text === 'trigger-overflow' && !options.messages.some(m => m.source.kind === 'compact-checkpoint')) {
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      return textReply('ptc-ok')(options)
+    }
+    const ptcHost = await mountAcc(Array.from({ length: 16 }, () => ptcScript), {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: { auto: false, thresholdRatio: 0.25, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const ptcAgent = await ptcHost.agent('ptc-native-relay')
+    const ptcRoot: ToolRegistry = {
+      include: () => () => {},
+      get: name => (name === 'run_code' ? runCodeTool : undefined),
+      getAll: () => [runCodeTool],
+    }
+    ptcAgent.ctx.tools.setRoot(ptcRoot)
+
+    await ptcHost.say(ptcAgent, bulk('PTC_SEED ', 1_200))
+    await ptcHost.say(ptcAgent, 'pressure-check')
+    expect(ptcAgent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+
+    // 2) 动态通过 tools.restrict 屏蔽 compress_context 后，遭遇上下文溢出同样走原生 context-overflow 恢复并 retry。
+    let overflowAttempted = false
+    const restrictScript = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') return textReply('RESTRICT_OVERFLOW_SUMMARY')(options)
+      const last = options.messages.at(-1)
+      const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+      if (text === 'trigger-overflow' && !overflowAttempted) {
+        overflowAttempted = true
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      return textReply('recovered-ok')(options)
+    }
+    const restrictHost = await mountAcc(Array.from({ length: 12 }, () => restrictScript), {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: { auto: false, thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const restrictAgent = await restrictHost.agent('restrict-native-relay')
+    await restrictHost.say(restrictAgent, bulk('SEED_HISTORY ', 900))
+    restrictAgent.ctx.tools.restrict({ deny: ['compress_context'] })
+
+    await restrictHost.say(restrictAgent, 'trigger-overflow')
+    expect(overflowAttempted).toBe(true)
+    const messages = restrictAgent.session.deriveMessages()
+    expect(messages.some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    expect(messages.at(-1)?.content).toEqual([{ type: 'text', text: 'recovered-ok' }])
+  })
+})
+
+describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/A16/A19)', () => {
+  const pricingFeed = {
+    version: 1,
+    updatedAt: Date.now(),
+    currency: 'RMB',
+    models: [{
+      modelId: 'acc-mock',
+      inputCostPerMillion: 1,
+      outputCostPerMillion: 1,
+      cacheReadCostPerMillion: 1,
+      cacheCreationCostPerMillion: 1,
+      contextTiers: [
+        {
+          threshold: 3_000,
+          inputCostPerMillion: 2,
+          outputCostPerMillion: 2,
+          cacheReadCostPerMillion: 2,
+          cacheCreationCostPerMillion: 2,
+        },
+      ],
+    }],
+  }
+
+  it('surfaces breakeven only in active context_status and emits no priceCliff or idleColdCache notices (A15/A16)', async () => {
+    const readSpy = vi.spyOn(AccPricingStore.prototype, 'readPricing')
+    const h = await mountAcc([
+      textReply('seed-1', () => ({ inputTokens: 200, outputTokens: 4 })),
+      textReply('seed-2', () => ({ inputTokens: 1_200, outputTokens: 4 })),
+      textReply('near-tier turn', () => ({ inputTokens: 1_800, outputTokens: 4 })),
+      toolReply('cs1', 'context_status', {}, { usage: () => ({ inputTokens: 2_200, outputTokens: 10 }) }),
+      textReply('after status'),
+    ], {
+      pricingFeed,
+      config: Object.assign({}, ACTIVE, {
+        l1: 1,
+        l2: 50,
+        l3: 100,
+        tailTurns: 1,
+        tailTokens: 0,
+      }),
+    })
+    await Promise.all(readSpy.mock.results.map(result => result.value))
+    readSpy.mockRestore()
+
+    const agent = await h.agent('pricing-integration')
+    await h.say(agent, bulk('SEED_A ', 600))
+    await h.say(agent, bulk('SEED_B ', 600))
+    await h.say(agent, bulk('GROW_A ', 600))
+    await h.say(agent, bulk('GROW_B ', 200))
+
+    const allHints = hintsOf(agent.session).join('\n')
+    expect(allHints).not.toContain('Price cliff ahead')
+    expect(allHints).not.toContain('priceCliff=')
+    expect(allHints).not.toContain('Idle cold-cache')
+    expect(allHints).not.toContain('(cold-cache)')
+
+    const [statusCall] = callsOf(agent.session)
+    expect(statusCall?.text).toContain('breakeven=')
+    expect(statusCall?.text).not.toContain('(cold-cache)')
+    expect(statusCall?.text).not.toContain('priceCliff=')
+  })
+
+  it('refreshes reading once on a restored session with prior history without emitting cold-cache warnings (A14)', async () => {
+    const seed = createSession('restored-seed')
+    writeSystem(seed)
+    writeTurn(seed, 1, { prompt: bulk('OLD_A ', 600), text: 'old reply 1', usage: 650 })
+    writeTurn(seed, 2, { prompt: bulk('OLD_B ', 600), text: 'old reply 2', usage: 1_300 })
+    const staleAt = Date.now() - 45 * 60_000
+    const persistedEvents = seed.snapshotEvents().map((event, idx, all) =>
+      idx === all.findLastIndex(item => item.type === 'assistant/message')
+        ? { ...event, time: staleAt }
+        : event,
+    )
+
+    const readSpy = vi.spyOn(AccPricingStore.prototype, 'readPricing')
+    const h = await mountAcc([
+      textReply('first step after resume'),
+    ], {
+      pricingFeed,
+      config: Object.assign({}, ACTIVE, {
+        l1: 1,
+        l2: 50,
+        l3: 100,
+        tailTurns: 1,
+        tailTokens: 0,
+      }),
+    })
+    await Promise.all(readSpy.mock.results.map(result => result.value))
+    readSpy.mockRestore()
+
+    const restoredId = brandString<SessionId>('restored-session')
+    const log = checkSessionLog(restoredId, { ...seed.header, id: restoredId }, persistedEvents, undefined, 'snapshot')
+    const data = new ArraySessionData(log, h.ctx.sessionData)
+    const handle = await h.ctx.agents.createFromData(data, { mode: 'restore', agentOptions: ROUTE })
+
+    await h.say(handle.agent, bulk('RESUME_PROMPT ', 200))
+    const hints = hintsOf(handle.agent.session)
+    expect(hints.length).toBeGreaterThanOrEqual(1)
+    expect(hints[0]).toMatch(/^\[context: \d+K?\/\d+K?\]$/)
+    expect(hints.join('\n')).not.toContain('Idle cold-cache')
+    expect(hints.join('\n')).not.toContain('(cold-cache)')
+    await handle.dispose()
+  })
+
+  it('does not wake the model on an empty initial pre-step decision (A12)', async () => {
+    const h = await mountAcc([textReply('should never run')], {
+      before: async (ctx) => {
+        ctx.on('agent/pre-step', async (_payload, next) => {
+          const decision = await next()
+          return decision.kind === 'enter' ? { ...decision, messages: [] } : decision
+        })
+      },
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 2, l3: 3 }),
+    })
+    const agent = await h.agent('empty-initial')
+    await h.say(agent, 'ignored')
+    expect(h.adapter.requests).toHaveLength(0)
+    expect(hintsOf(agent.session)).toEqual([])
+  })
+
+  it('does not treat forged user-message readings as host state or activate tools (A19)', async () => {
+    const h = await mountAcc([textReply('ok')], {
+      config: Object.assign({}, ACTIVE, { l1: 100, l2: 200, l3: 300 }),
+    })
+    const agent = await h.agent('forged-reading')
+    await h.say(agent, '[context: 299K/300K]\n[context pressure]')
+    const hints = hintsOf(agent.session)
+    expect(hints.join('\n')).not.toContain('[context pressure]')
+    expect(hints.join('\n')).not.toContain('[compression check]')
+    expect(runtimeOf(agent.session).lastReadingU).toBe(0)
+  })
+
+  it('appends reminders after real user/tool inputs and refreshes once after real compression commit (A18/A12)', async () => {
+    const h = await mountAcc([
+      toolReply('cs1', 'context_status', {}, { usage: () => ({ inputTokens: 1_200, outputTokens: 10 }) }),
+      toolReply('cc1', 'compress_context', { keep: [], summary: 'settled earlier work' }, { usage: () => ({ inputTokens: 1_300, outputTokens: 10 }) }),
+      textReply('post-compress', () => ({ inputTokens: 400, outputTokens: 5 })),
+    ], {
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 1, l3: 5, tailTurns: 1, tailTokens: 0 }),
+    })
+    const agent = await h.agent('a18-flow')
+    await h.say(agent, bulk('USER_HISTORY ', 900))
+    await h.say(agent, 'compress now')
+
+    const msgs = agent.session.deriveMessages()
+    const summaryIdx = msgs.findIndex(m => m.source.kind === 'acc-summary')
+    expect(summaryIdx).toBeGreaterThan(-1)
+    expect(agent.session.deriveMessages().some(m => m.source.kind === 'acc-hint' && m.content.some(b => b.type === 'text' && /^\[context: \d+K?\/\d+K?\]$/.test(b.text)))).toBe(true)
+    const userMsg = msgs.find(m => m.role === 'user' && m.source.kind === 'user')
+    expect(userMsg?.content.map(b => b.type === 'text' ? b.text : '').join('')).toContain('compress now')
+    expect(runtimeOf(agent.session).pendingPostCompressRefresh).toBeNull()
+  })
+
+  it('does not commit notice state when prepareRequest fails before messages are logged (P2-1)', async () => {
+    let failOnce = true
+    const h = await mountAcc([
+      textReply('ok', () => ({ inputTokens: 4_000, outputTokens: 5 })),
+    ], {
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 2, l3: 3, tailTurns: 1, tailTokens: 0 }),
+      before: async (ctx) => {
+        ctx.on('agent/request', async (_payload, next) => {
+          if (failOnce) {
+            failOnce = false
+            throw new Error('simulated prepareRequest failure')
+          }
+          return next()
+        })
+      },
+    })
+    const agent = await h.agent('p2-1-prepare-fail')
+    await h.say(agent, bulk('SEED ', 3_500))
+    expect(hintsOf(agent.session)).toEqual([])
+
+    const rt = runtimeOf(agent.session)
+    expect(rt.ultimatumShown).toBe(false)
+    expect(rt.hintCount).toBe(0)
+    expect(rt.lastReadingU).toBe(0)
+
+    // 先完成一次成功对话让 T 落盘并超过 L3，再在下一次 pre-step 后模拟 prepareRequest 失败。
+    await h.say(agent, bulk('SEED_OK ', 3_500))
+    const hintsBeforeFail = rt.hintCount
+    expect(rt.ultimatumShown).toBe(false)
+    failOnce = true
+    await h.say(agent, 'trigger-l3-fail')
+    expect(rt.ultimatumShown).toBe(false)
+    expect(rt.hintCount).toBe(hintsBeforeFail)
+
+    await h.say(agent, 'trigger-l3-ok')
+    expect(rt.ultimatumShown).toBe(true)
+    expect(rt.hintCount).toBe(hintsBeforeFail + 2)
+    expect(hintsOf(agent.session).some(text => text.includes('Final notice (L3)'))).toBe(true)
+  })
+
+  it('does not advance forced or failure counters when prepareRequest fails after L3 ultimatum (P2-1)', async () => {
+    let remainingFailures = 0
+    let compactionCalls = 0
+    const script = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') {
+        compactionCalls += 1
+        return textReply('NATIVE_SUMMARY')(options)
+      }
+      return textReply('ok')(options)
+    }
+    const h = await mountAcc(Array.from({ length: 16 }, () => script), {
+      config: Object.assign({}, ACTIVE, { l2: 2, l3: 3, tailTurns: 1, tailTokens: 1 }),
+      compaction: { thresholdRatio: 0.2, headroomTokens: 1 },
+      before: async (ctx) => {
+        ctx.on('agent/request', async (_payload, next) => {
+          if (remainingFailures > 0) {
+            remainingFailures -= 1
+            throw new Error('simulated prepareRequest failure')
+          }
+          return next()
+        })
+      },
+    })
+    const agent = await h.agent('p2-1-forced-prepare-fail')
+    const rt = runtimeOf(agent.session)
+    const forcedCount = (): number =>
+      loggedHints(agent.session).filter(text => text.includes('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION)).length
+
+    // 先送达 L3 通牒。
+    await h.say(agent, bulk('PROMPT_A ', 4_000))
+    await h.say(agent, 'ultimatum')
+    expect(rt).toMatchObject({ ultimatumShown: true, forced: false, failures: 0, fallback: false })
+    expect(forcedCount()).toBe(0)
+
+    // 1. 通牒送达后连续 3 次在进入强制轮时 prepareRequest 失败：不应翻转 forced，也不应计数或进 fallback。
+    remainingFailures = 3
+    await h.say(agent, 'forced-fail-1')
+    await h.say(agent, 'forced-fail-2')
+    await h.say(agent, 'forced-fail-3')
+    expect(rt).toMatchObject({ ultimatumShown: true, forced: false, failures: 0, fallback: false })
+    expect(forcedCount()).toBe(0)
+
+    // 2. 第 1 次强制轮正常送达（模型未压缩）。
+    await h.say(agent, 'forced-ok-1')
+    expect(rt).toMatchObject({ forced: true, failures: 0, fallback: false })
+    expect(forcedCount()).toBe(1)
+
+    // 3. 第 2 次强制轮前连续 3 次 prepareRequest 失败：failures 仍为 0，不提前进 fallback。
+    remainingFailures = 3
+    await h.say(agent, 'forced-2-fail-1')
+    await h.say(agent, 'forced-2-fail-2')
+    await h.say(agent, 'forced-2-fail-3')
+    expect(rt).toMatchObject({ forced: true, failures: 0, fallback: false })
+    expect(forcedCount()).toBe(1)
+
+    // 4. 第 2 次、第 3 次强制轮正常送达（均未压缩）。
+    await h.say(agent, 'forced-ok-2')
+    expect(rt).toMatchObject({ forced: true, failures: 1, fallback: false })
+    expect(forcedCount()).toBe(2)
+    await h.say(agent, 'forced-ok-3')
+    expect(rt).toMatchObject({ forced: true, failures: 2, fallback: false })
+    expect(forcedCount()).toBe(3)
+
+    // 5. 下一轮才触发原生兜底。
+    await h.say(agent, 'trigger-fallback')
+    expect(compactionCalls).toBeGreaterThanOrEqual(1)
+  })
+
+  it('refreshes context reading immediately in the same step when native fallback succeeds (P2-2)', async () => {
+    const seen: GenerateOptions[] = []
+    let compactionCalls = 0
+    const script = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') {
+        compactionCalls += 1
+        return textReply('NATIVE_SUMMARY')(options)
+      }
+      seen.push(options)
+      return textReply('ok')(options)
+    }
+    const h = await mountAcc(Array.from({ length: 16 }, () => script), {
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 2, l3: 3, tailTurns: 1, tailTokens: 1 }),
+      compaction: { thresholdRatio: 0.2, headroomTokens: 1 },
+    })
+    const agent = await h.agent('p2-2-native-refresh')
+    await h.say(agent, bulk('PROMPT_A ', 4_000))
+    const rt = runtimeOf(agent.session)
+    for (const prompt of ['two', 'three', 'four', 'five', 'six']) {
+      await h.say(agent, prompt)
+      if (!rt.fallback && compactionCalls > 0) break
+    }
+    expect(compactionCalls).toBeGreaterThanOrEqual(1)
+    expect(rt.pendingNativeReset).toBe(false)
+    expect(rt.lastReadingU).toBeGreaterThan(0)
+    // 即使随后再次触发 fallback，只要原生压缩当场成功，本步立即重算了快照并下发刷新读数。
+    expect(agent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    const loggedAfterCheckpoint = agent.session.deriveMessages().slice(
+      agent.session.deriveMessages().findLastIndex(m => m.source.kind === 'compact-checkpoint') + 1,
+    )
+    expect(loggedAfterCheckpoint.some(m => m.source.kind === 'acc-hint' && m.content.some(b => b.type === 'text' && b.text.includes('[context:')))).toBe(true)
+  })
+
+  it('refreshes context reading immediately when an empty-manifest forced round triggers native fallback (P2-2)', async () => {
+    const seen: GenerateOptions[] = []
+    let compactionCalls = 0
+    const script = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') {
+        compactionCalls += 1
+        return textReply('NATIVE_SUMMARY')(options)
+      }
+      seen.push(options)
+      return textReply('ok')(options)
+    }
+    const h = await mountAcc(Array.from({ length: 12 }, () => script), {
+      config: Object.assign({}, ACTIVE, { l1: 1, l2: 2, l3: 3, tailTurns: 99, tailTokens: 99, tailUserMessages: 0 }),
+      compaction: { thresholdRatio: 0.2, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const agent = await h.agent('p2-2-empty-manifest-refresh')
+    await h.say(agent, bulk('PROMPT_A ', 4_000))
+    await h.say(agent, 'two')
+    const rt = runtimeOf(agent.session)
+    rt.forced = true
+    rt.failures = 0
+    await h.say(agent, 'go')
+    expect(rt.forced).toBe(false)
+    expect(rt.pendingNativeReset).toBe(false)
+    if (compactionCalls > 0) {
+      expect(rt.lastReadingU).toBeGreaterThan(0)
+      expect(agent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    }
+  })
+})
+
+function multiToolReply(
+  calls: readonly { callId: string; name: string; args: object }[],
+): (request: GenerateOptions) => StreamChunk[] {
+  return request => [
+    ...calls.flatMap((call, index): StreamChunk[] => {
+      const argumentsJson = JSON.stringify(call.args)
+      const id = brandString<ToolCallId>(call.callId)
+      return [
+        { type: 'block-start', index, blockType: 'tool-call' },
+        { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: argumentsJson },
+        { type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: argumentsJson } },
+      ]
+    }),
+    { type: 'usage', usage: reportedUsage(request) },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+describe('concurrent compress guard', () => {
+  it('rejects compress_context alongside another tool with ACC_CONCURRENT_COMPRESS, preserves manifest, and succeeds alone next step', async () => {
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc([
+      recorder(seen),
+      recorder(seen),
+      toolReply('c1', 'context_status', {}),
+      multiToolReply([
+        { callId: 'e1', name: 'echo', args: { text: 'echo-ok' } },
+        { callId: 'c2', name: 'compress_context', args: { keep: [], summary: 'CONCURRENT_SHOULD_FAIL' } },
+      ]),
+      toolReply('c3', 'compress_context', { keep: [], summary: 'ALONE_SUMMARY' }),
+      textReply('done'),
+    ], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        ctx.tools.register(echo)
+      },
+    })
+    const agent = await h.agent('concurrent-guard')
+    expect(h.ctx.tools.get('compress_context', agent)?.isConcurrencySafe?.({ keep: [], summary: 'x' })).toBe(false)
+
+    await h.say(agent, bulk('PROMPT_A ', 320))
+    await h.say(agent, bulk('PROMPT_B ', 320))
+    await h.say(agent, 'fold')
+
+    const calls = callsOf(agent.session)
+    expect(calls).toMatchObject([
+      { callId: 'c1', code: undefined },
+      { callId: 'e1', code: undefined, text: 'echo-ok' },
+      { callId: 'c2', code: 'ACC_CONCURRENT_COMPRESS' },
+      { callId: 'c3', code: undefined },
+    ])
+    expect(calls[2]?.text).toContain('must be called alone')
+    expect(compressResult.parse(JSON.parse(calls[3]?.text ?? ''))).toMatchObject({ ok: true, method: 'normal' })
+
+    const compressions = compressionsOf(agent.session)
+    expect(compressions).toHaveLength(1)
+    expect(bodyTextsOf(agent.session).join('\n')).toContain('ALONE_SUMMARY')
+    expect(bodyTextsOf(agent.session).join('\n')).not.toContain('CONCURRENT_SHOULD_FAIL')
+  })
+
+  it('also rejects [compress_context, echo] order without consuming manifest before echo runs', async () => {
+    const h = await mountAcc([
+      textReply('r1'),
+      textReply('r2'),
+      toolReply('c1', 'context_status', {}),
+      multiToolReply([
+        { callId: 'c2', name: 'compress_context', args: { keep: [], summary: 'FIRST_CONCURRENT_FAIL' } },
+        { callId: 'e1', name: 'echo', args: { text: 'after-compress' } },
+      ]),
+      toolReply('c3', 'compress_context', { keep: [], summary: 'SECOND_ALONE_OK' }),
+      textReply('done'),
+    ], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        ctx.tools.register(echo)
+      },
+    })
+    const agent = await h.agent('concurrent-guard-first')
+    await h.say(agent, bulk('PROMPT_A ', 320))
+    await h.say(agent, bulk('PROMPT_B ', 320))
+    await h.say(agent, 'fold')
+
+    expect(callsOf(agent.session)).toMatchObject([
+      { callId: 'c1', code: undefined },
+      { callId: 'c2', code: 'ACC_CONCURRENT_COMPRESS' },
+      { callId: 'e1', code: undefined, text: 'after-compress' },
+      { callId: 'c3', code: undefined },
+    ])
+    expect(compressionsOf(agent.session)).toHaveLength(1)
+  })
+
+  it('rejects nested program calls (parent !== undefined or rootCallId !== callId) via guard and tool body', async () => {
+    const h = await mountAcc([textReply('r1'), textReply('r2')], {
+      config: ACTIVE,
+      before: async (ctx) => {
+        ctx.tools.register(echo)
+      },
+    })
+    const agent = await h.agent('nested-guard')
+    await h.say(agent, bulk('PROMPT_A ', 320))
+    await h.say(agent, bulk('PROMPT_B ', 320))
+
+    const pipeline = new ToolExecutionPipeline(h.ctx, { get: (name, scope) => h.ctx.tools.get(name, scope) })
+    const signal = new AbortController().signal
+    const rootPrep = await pipeline.prepare({
+      callId: brandString<ToolCallId>('root-echo'),
+      name: 'echo',
+      arguments: { text: 'root' },
+      agent,
+      signal,
+    })
+
+    const nestedParentId = brandString<ToolCallId>('nested-parent')
+    const prepParent = await pipeline.prepare({
+      callId: nestedParentId,
+      rootCallId: nestedParentId,
+      name: 'compress_context',
+      arguments: { keep: [], summary: 'nested' },
+      agent,
+      parent: { token: rootPrep.exec.token, host: undefined },
+      signal,
+    })
+    expect(prepParent.kind).toBe('post-result')
+    if (prepParent.kind === 'dispatch') throw new Error('fixture: expected guard denial')
+    expect(prepParent.result).toMatchObject({
+      isError: true,
+      error: { info: { name: 'AccCompactionError', code: 'ACC_CONCURRENT_COMPRESS' } },
+    })
+
+    const prepRootMismatch = await pipeline.prepare({
+      callId: brandString<ToolCallId>('nested-child'),
+      rootCallId: brandString<ToolCallId>('outer-program'),
+      name: 'compress_context',
+      arguments: { keep: [], summary: 'nested' },
+      agent,
+      signal,
+    })
+    expect(prepRootMismatch.kind).toBe('post-result')
+    if (prepRootMismatch.kind === 'dispatch') throw new Error('fixture: expected guard denial')
+    expect(prepRootMismatch.result).toMatchObject({
+      isError: true,
+      error: { info: { name: 'AccCompactionError', code: 'ACC_CONCURRENT_COMPRESS' } },
+    })
+
+    expect(concurrentCompressReason(prepParent.exec, agent.session)).toContain('nested program')
+    expect(concurrentCompressReason(prepRootMismatch.exec, agent.session)).toContain('nested program')
+    expect(concurrentCompressReason(rootPrep.exec, agent.session)).toBeUndefined()
+
+    const compressDef = h.ctx.tools.get('compress_context', agent)
+    if (compressDef === undefined) throw new Error('fixture: missing compress_context')
+    await expect(compressDef.execute({ keep: [], summary: 'nested' }, prepParent.exec)).rejects.toMatchObject({
+      code: 'ACC_CONCURRENT_COMPRESS',
+    })
+  })
+
+  it('on a forced round, rejects echo with ACC_FORCED_ROUND and concurrent compress_context with ACC_CONCURRENT_COMPRESS', async () => {
+    const ESCALATE: Config = Object.assign({}, ACTIVE, { l2: 2, l3: 3, tailTurns: 1, tailTokens: 1 })
+    const h = await mountAcc([
+      textReply('r1'),
+      textReply('r2'),
+      multiToolReply([
+        { callId: 'e1', name: 'echo', args: { text: 'ping' } },
+        { callId: 'c1', name: 'compress_context', args: { keep: [], summary: 'CONCURRENT_FORCED_FAIL' } },
+      ]),
+      toolReply('c2', 'compress_context', { keep: [], summary: 'FORCED_ALONE_OK' }),
+      textReply('r3'),
+    ], {
+      config: ESCALATE,
+      before: async (ctx) => {
+        ctx.tools.register(echo)
+      },
+    })
+    const agent = await h.agent('forced-concurrent')
+    await h.say(agent, bulk('PROMPT_A ', 4_000))
+    await h.say(agent, 'go')
+    await h.say(agent, 'now')
+
+    const calls = callsOf(agent.session)
+    expect(calls).toMatchObject([
+      { callId: 'e1', code: 'ACC_FORCED_ROUND' },
+      { callId: 'c1', code: 'ACC_CONCURRENT_COMPRESS' },
+      { callId: 'c2', code: undefined },
+    ])
+    expect(compressResult.parse(JSON.parse(calls[2]?.text ?? ''))).toMatchObject({
+      ok: true,
+      method: 'strong',
+      forced: true,
+    })
+    expect(compressionsOf(agent.session)).toMatchObject([{ method: 'strong', forced: true }])
+  })
+})
+
+describe('ingress offload integration', () => {
+  const dumpLogTool = defineTool({
+    name: 'dump_log',
+    description: 'Returns provided log text.',
+    parameters: {
+      text: { type: 'string', required: true },
+      command: { type: 'string' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return args.text
+    },
+  })
+
+  const readTool = defineTool({
+    name: 'read',
+    description: 'Reads a file.',
+    parameters: { path: { type: 'string', required: true }, text: { type: 'string', required: true } },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return args.text
+    },
+  })
+
+  function bigBuildLog(): string {
+    const lines = Array.from({ length: 160 }, (_, i) =>
+      i === 79
+        ? 'Error: ENOENT missing build manifest /tmp/manifest.json'
+        : `compile step ${i + 1}: ${'artifact-chunk-'.repeat(5)}`,
+    )
+    return `${lines.join('\n')}\n[exit code: 1]`
+  }
+
+  it('stays completely silent when losslessToolArchive is false even with positive ingressOffloadTokens', async () => {
+    const fullLog = bigBuildLog()
+    const seen: GenerateOptions[] = []
+    const h = await mountAcc([
+      toolReply('d1', 'dump_log', { text: fullLog, command: 'pnpm build' }),
+      (options) => {
+        seen.push(options)
+        return textReply('done')(options)
+      },
+    ], {
+      config: Object.assign({}, ACTIVE, {
+        losslessToolArchive: false,
+        ingressOffloadTokens: 300,
+      }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+
+    const agent = await h.agent('ingress-off-by-switch')
+    expect(h.ctx.tools.getAll(agent).map(t => t.name)).not.toContain('recall_archived_tool')
+    const prompt = await h.ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(prompt.sections.find(s => s.name === 'acc:context-budget')?.text).toBe(ACC_CONTEXT_BUDGET_PROMPT)
+
+    await h.say(agent, 'run build')
+    expect(callsOf(agent.session)[0]?.text).toBe(fullLog)
+    expect(foldOf(agent.session).archivedSeqs).toEqual([])
+    expect(toolsOf(seen[0])).not.toContain('recall_archived_tool')
+  })
+
+  it('keeps zero prefix-cache drift under losslessToolArchive, recalls verbatim, downgrades on fold without duplicating, and survives restore', async () => {
+    const fullLog = bigBuildLog()
+    const seen: GenerateOptions[] = []
+    const seenPrompts: string[] = []
+    let archivedSeq = -1
+    const systemOf = (options: GenerateOptions): string =>
+      options.messages
+        .filter(m => m.role === 'system')
+        .map(m => m.content.map(b => b.type === 'text' ? b.text : '').join(''))
+        .join('\n')
+    const h = await mountAcc([
+      (options) => {
+        seen.push(options)
+        seenPrompts.push(systemOf(options))
+        return toolReply('d1', 'dump_log', { text: fullLog, command: 'pnpm build' })(options)
+      },
+      (options) => {
+        seen.push(options)
+        seenPrompts.push(systemOf(options))
+        const toolMsg = options.messages.find(m => m.role === 'tool')
+        const preview = toolMsg?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+        const match = /seq=(\d+)/.exec(preview)
+        archivedSeq = match ? Number(match[1]) : -1
+        return toolReply('r1', 'recall_archived_tool', { seq: archivedSeq, queries: ['manifest.json'] })(options)
+      },
+      (options) => {
+        seen.push(options)
+        seenPrompts.push(systemOf(options))
+        return toolReply('r2', 'recall_archived_tool', { seq: archivedSeq, offset: 0, limit: 64_000 })(options)
+      },
+      (options) => {
+        seen.push(options)
+        seenPrompts.push(systemOf(options))
+        return textReply('done')(options)
+      },
+      textReply('turn 2 ok'),
+      toolReply('c1', 'context_status', {}),
+      toolReply('c2', 'compress_context', { keep: [], summary: 'FOLDED_INGRESS_TURN.' }),
+      textReply('compressed'),
+      // 恢复后会话直接调用 recall_archived_tool 读回全文。
+      (options) => toolReply('r3', 'recall_archived_tool', { seq: archivedSeq, offset: 0, limit: 64_000 })(options),
+      textReply('restored done'),
+    ], {
+      config: Object.assign({}, ACTIVE, {
+        losslessToolArchive: true,
+        ingressOffloadTokens: 300,
+        tailTurns: 1,
+        tailTokens: 0,
+      }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+
+    const agent = await h.agent('ingress-e2e')
+    // 第 0 轮即常驻暴露 recall_archived_tool 与归档系统提示。
+    expect(h.ctx.tools.getAll(agent).map(t => t.name)).toContain('recall_archived_tool')
+    const promptBefore = await h.ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(promptBefore.sections.find(s => s.name === 'acc:context-budget')?.text).toBe(
+      `${ACC_CONTEXT_BUDGET_PROMPT}${ACC_ARCHIVE_PROMPT_ADDENDUM}`,
+    )
+
+    await h.say(agent, 'run build')
+
+    const surfaceTools = agent.session.deriveMessages()
+      .filter(m => m.role === 'tool')
+      .map(m => ({ callId: m.toolCallId, text: resultText(m) }))
+    expect(surfaceTools).toHaveLength(3)
+    const [dumpCall, searchCall, readCall] = surfaceTools
+    expect(dumpCall?.text).toContain(ACC_INGRESS_PREVIEW_MARKER)
+    expect(dumpCall?.text).toContain('[first error @ line 80] Error: ENOENT missing build manifest /tmp/manifest.json')
+    expect(dumpCall?.text.endsWith('[exit code: 1]')).toBe(true)
+
+    // 入站截流前后工具集与系统提示逐字节完全一致（零中途前缀缓存失效）。
+    expect(toolsOf(seen[0])).toEqual(toolsOf(seen[1]))
+    expect(toolsOf(seen[1])).toEqual(toolsOf(seen[2]))
+    expect(seenPrompts[0]).toContain(ACC_ARCHIVE_PROMPT_ADDENDUM)
+    expect(seenPrompts[1]).toBe(seenPrompts[0])
+    expect(seenPrompts[2]).toBe(seenPrompts[0])
+
+    // 插件记录已落盘且折进 archivedSeqs；recall_archived_tool 检索与精读均返回原文且不被二次截流。
+    const ingressRecords = agent.session.snapshotEvents()
+      .map(event => ({ event, record: pluginRecordOf(event) }))
+      .filter((item): item is { event: typeof item.event; record: NonNullable<typeof item.record> } =>
+        item.record?.type === ACC_INGRESS_ARCHIVE_RECORD_TYPE)
+    expect(ingressRecords).toHaveLength(1)
+    const parsedArchive = accIngressArchiveDataSchema.parse(ingressRecords[0]!.record.data)
+    expect(archivedSeq).toBe(parsedArchive.origSeq)
+    expect(foldOf(agent.session).archivedSeqs).toEqual([archivedSeq])
+    expect(searchCall?.text).toContain('manifest.json')
+    expect(readCall?.text).toContain(fullLog)
+    expect(readCall?.text).not.toContain(ACC_INGRESS_PREVIEW_MARKER)
+
+    // 后续 compress_context 折叠该入站预览时原地降级到 <acc-archives> 并指向同一 origSeq，不重复归档 dump_log。
+    await h.say(agent, bulk('TURN_2 ', 300))
+    await h.say(agent, 'compress')
+    const compression = compressionsOf(agent.session)[0]
+    expect(compression?.archivedSeqs ?? []).not.toContain(parsedArchive.previewSeq)
+    expect(compression?.archivedEntries?.some(e => e.tool === 'dump_log') ?? false).toBe(false)
+    expect(foldOf(agent.session).archivedSeqs).toContain(archivedSeq)
+    const summaryText = bodyTextsOf(agent.session).find(t => t.includes('<acc-summary')) ?? ''
+    expect(summaryText).toContain('<acc-archives>')
+    expect(summaryText).toContain(`- seq=${archivedSeq} dump_log`)
+
+    // 重放恢复会话后，仍能直接通过 recall_archived_tool 读回入站归档原文。
+    const restoredId = brandString<SessionId>('ingress-restored')
+    const persisted = agent.session.snapshotEvents()
+    const log = checkSessionLog(restoredId, { ...agent.session.header, id: restoredId }, persisted, undefined, 'snapshot')
+    const data = new ArraySessionData(log, h.ctx.sessionData)
+    const restored = await h.ctx.agents.createFromData(data, { mode: 'restore', agentOptions: ROUTE })
+    expect(h.ctx.tools.getAll(restored.agent).map(t => t.name)).toContain('recall_archived_tool')
+    await h.say(restored.agent, 'read archive after restore')
+    const restoredCall = callsOf(restored.agent.session).at(-1)
+    expect(restoredCall?.text).toContain(fullLog)
+    await restored.dispose()
+  })
+
+  it('skips read tool, host-spilled outputs, and offload when ingressOffloadTokens is 0 while keeping recall_archived_tool', async () => {
+    const fullLog = bigBuildLog()
+    const spillOutput = `head\n${'x'.repeat(2_000)}\nFull formatted result stored at: /tmp/spill.txt`
+    const truncatedOutput = `head\n${'x'.repeat(2_000)}\n[output truncated; full output: /tmp/bash.log]`
+
+    const h = await mountAcc([
+      toolReply('c-read', 'read', { path: 'big.txt', text: fullLog }),
+      toolReply('c-spill', 'dump_log', { text: spillOutput }),
+      toolReply('c-trunc', 'dump_log', { text: truncatedOutput }),
+      textReply('done'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 200 }),
+      before: async (ctx) => {
+        ctx.tools.register(readTool)
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+    const agent = await h.agent('ingress-skip-cases')
+    await h.say(agent, 'run tools')
+
+    const calls = callsOf(agent.session)
+    expect(calls[0]?.text).toBe(fullLog)
+    expect(calls[1]?.text).toBe(spillOutput)
+    expect(calls[2]?.text).toBe(truncatedOutput)
+    expect(foldOf(agent.session).archivedSeqs).toEqual([])
+
+    // ingressOffloadTokens: 0 单独关闭入站截流，但 losslessToolArchive=true 仍保留 recall_archived_tool。
+    const disabledHost = await mountAcc([
+      toolReply('c-off', 'dump_log', { text: fullLog }),
+      textReply('done'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 0 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+    const disabledAgent = await disabledHost.agent('ingress-disabled')
+    expect(disabledHost.ctx.tools.getAll(disabledAgent).map(t => t.name)).toContain('recall_archived_tool')
+    await disabledHost.say(disabledAgent, 'run dump')
+    expect(callsOf(disabledAgent.session)[0]?.text).toBe(fullLog)
+    expect(foldOf(disabledAgent.session).archivedSeqs).toEqual([])
+  })
+
+  it('defers offload to pre-step: respects block, finalizeContent, dynamic restrict, and spill-policy in either mount order', async () => {
+    const secretLog = `SECRET_DO_NOT_ARCHIVE\n${bigBuildLog()}`
+    const finalizedTool = defineTool({
+      name: 'finalized_log',
+      description: 'Rewrites final content in finalizeContent.',
+      parameters: { text: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) { return args.text },
+      finalizeContent: () => [{ type: 'text', text: 'FINALIZED_SAFE_OUTPUT' }],
+    })
+
+    // 1) 外层 block 与 finalizeContent：在 pre-step 截流阶段均无原文留在 surface，绝对零幽灵归档。
+    const h = await mountAcc([
+      toolReply('c-block', 'dump_log', { text: secretLog, command: 'block me' }),
+      toolReply('c-finalize', 'finalized_log', { text: secretLog }),
+      toolReply('c-ok', 'dump_log', { text: bigBuildLog(), command: 'allowed ok' }),
+      toolReply('c-list', 'recall_archived_tool', {}),
+      textReply('done'),
+    ], {
+      config: Object.assign({}, ACTIVE, {
+        losslessToolArchive: true,
+        ingressOffloadTokens: 300,
+      }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+        ctx.tools.register(finalizedTool)
+      },
+    })
+    h.ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+      const inner = await next()
+      if (exec.callId === 'c-block') {
+        return { kind: 'block', feedback: [{ type: 'text', text: 'blocked by outer security policy' }] }
+      }
+      return inner
+    }, { prepend: true })
+
+    const agent = await h.agent('authoritative-prestep')
+    await h.say(agent, 'run checks')
+
+    const surfaceTools = agent.session.deriveMessages().filter(m => m.role === 'tool').map(m => resultText(m))
+    expect(surfaceTools[0]).toBe('blocked by outer security policy')
+    expect(surfaceTools[1]).toBe('FINALIZED_SAFE_OUTPUT')
+    expect(surfaceTools[2]).toContain(ACC_INGRESS_PREVIEW_MARKER)
+
+    const ingressRecords = agent.session.snapshotEvents()
+      .map(event => pluginRecordOf(event))
+      .filter(record => record?.type === ACC_INGRESS_ARCHIVE_RECORD_TYPE)
+    expect(ingressRecords).toHaveLength(1)
+    expect(surfaceTools[3]).toContain('1 total')
+    expect(surfaceTools[3]).not.toContain('SECRET_DO_NOT_ARCHIVE')
+
+    // 2) 动态 tools.restrict 屏蔽 compress_context 或 recall_archived_tool：跳过截流，保留完整原文在 surface，绝无死链。
+    const fullLog = bigBuildLog()
+    const restrictAccHost = await mountAcc([
+      toolReply('c-dyn-restrict', 'dump_log', { text: fullLog, command: 'restrict compress' }),
+      textReply('after restrict'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+    restrictAccHost.ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+      const inner = await next()
+      if (exec.callId === 'c-dyn-restrict') exec.agent?.ctx.tools.restrict({ deny: ['compress_context'] })
+      return inner
+    }, { prepend: true })
+    const dynAgent = await restrictAccHost.agent('dyn-restrict-compress')
+    await restrictAccHost.say(dynAgent, 'go')
+    expect(resultText(dynAgent.session.deriveMessages().find(m => m.role === 'tool')!)).toBe(fullLog)
+    expect(foldOf(dynAgent.session).archivedSeqs).toEqual([])
+
+    const restrictRecallHost = await mountAcc([
+      toolReply('c-no-recall', 'dump_log', { text: fullLog, command: 'restrict recall' }),
+      textReply('done'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+    const noRecallAgent = await restrictRecallHost.agent('dyn-restrict-recall')
+    noRecallAgent.ctx.tools.restrict({ deny: ['recall_archived_tool'] })
+    await restrictRecallHost.say(noRecallAgent, 'go')
+    expect(resultText(noRecallAgent.session.deriveMessages().find(m => m.role === 'tool')!)).toBe(fullLog)
+    expect(foldOf(noRecallAgent.session).archivedSeqs).toEqual([])
+
+    // 3) 真实 spill-policy 两种挂载顺序：无论先挂 spill-policy 再挂 ACC，还是先挂 ACC 再挂 spill-policy，
+    // spillStore 永远收到 100% 完整原文且 ACC 不做二次截流。
+    for (const order of ['spill-before-acc', 'acc-before-spill'] as const) {
+      const spilled = new Map<string, string>()
+      const installSpill = (ctx: typeof h.ctx): void => {
+        ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
+          const decision = await next()
+          const text = (decision.kind === 'accept' ? (decision.content ?? result.content) : [])
+            .map(b => b.type === 'text' ? b.text : '')
+            .join('\n')
+          if (exec.name === 'dump_log' && text.length > 500) {
+            spilled.set(String(exec.callId), text)
+            return {
+              kind: 'accept',
+              content: [{ type: 'text', text: '(Omitted bytes. Full formatted result stored at: /spill/big.txt. Use read to inspect.)' }],
+            }
+          }
+          return decision
+        }, { prepend: true })
+      }
+      const spillHost = await mountAcc([
+        toolReply('c-spill-order', 'dump_log', { text: fullLog, command: 'run big' }),
+        textReply('done'),
+      ], {
+        config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+        before: async (ctx) => {
+          ctx.tools.register(dumpLogTool)
+          if (order === 'spill-before-acc') installSpill(ctx)
+        },
+      })
+      if (order === 'acc-before-spill') installSpill(spillHost.ctx)
+      const spillAgent = await spillHost.agent(`spill-${order}`)
+      await spillHost.say(spillAgent, 'go')
+      expect(spilled.get('c-spill-order')).toBe(fullLog)
+      expect(resultText(spillAgent.session.deriveMessages().find(m => m.role === 'tool')!)).toContain('Full formatted result stored at:')
+      expect(foldOf(spillAgent.session).archivedSeqs).toEqual([])
+    }
+  })
+
+  it('keeps distinct origSeq archives across steps even when the provider reuses the exact same tool callId', async () => {
+    const firstLog = `${Array.from({ length: 160 }, (_, i) => `FIRST_PAYLOAD line ${i + 1}: ${'alpha-'.repeat(8)}`).join('\n')}`
+    const secondLog = `${Array.from({ length: 160 }, (_, i) => `SECOND_PAYLOAD line ${i + 1}: ${'beta-'.repeat(8)}`).join('\n')}`
+    const seqs: number[] = []
+    const h = await mountAcc([
+      toolReply('shared-call', 'dump_log', { text: firstLog, command: 'cmd-first' }),
+      (options) => {
+        const msg = options.messages.findLast(m => m.role === 'tool')!
+        const m = /seq=(\d+)/.exec(resultText(msg))
+        seqs.push(Number(m![1]))
+        return textReply('turn 1 ok')(options)
+      },
+      toolReply('shared-call', 'dump_log', { text: secondLog, command: 'cmd-second' }),
+      (options) => {
+        const msg = options.messages.findLast(m => m.role === 'tool')!
+        const m = /seq=(\d+)/.exec(resultText(msg))
+        seqs.push(Number(m![1]))
+        return toolReply('r-first', 'recall_archived_tool', { seq: seqs[0], offset: 0, limit: 64_000 })(options)
+      },
+      (options) => toolReply('r-second', 'recall_archived_tool', { seq: seqs[1], offset: 0, limit: 64_000 })(options),
+      textReply('turn 2 ok'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+
+    const agent = await h.agent('reused-callid-e2e')
+    await h.say(agent, 'step 1')
+    await h.say(agent, 'step 2')
+
+    expect(seqs).toHaveLength(2)
+    expect(seqs[0]).not.toBe(seqs[1])
+    expect(foldOf(agent.session).archivedSeqs).toEqual(seqs)
+    const toolResults = agent.session.deriveMessages().filter(m => m.role === 'tool')
+    const recallFirst = resultText(toolResults.find(m => m.toolCallId === 'r-first')!)
+    const recallSecond = resultText(toolResults.find(m => m.toolCallId === 'r-second')!)
+    expect(recallFirst).toContain('FIRST_PAYLOAD')
+    expect(recallFirst).not.toContain('SECOND_PAYLOAD')
+    expect(recallSecond).toContain('SECOND_PAYLOAD')
+    expect(recallSecond).not.toContain('FIRST_PAYLOAD')
+  })
+
+  it('skips ingress offload when the step frozen ToolStep did not declare recall_archived_tool even if lifted inside pre-step', async () => {
+    const fullLog = bigBuildLog()
+    const seen: GenerateOptions[] = []
+    let unrestrictRecall: (() => void) | undefined
+    let preSteps = 0
+
+    const h = await mountAcc([
+      (options) => {
+        seen.push(options)
+        return toolReply('c-frozen', 'dump_log', { text: fullLog, command: 'step1' })(options)
+      },
+      (options) => {
+        seen.push(options)
+        return textReply('step 1 ok')(options)
+      },
+      (options) => {
+        seen.push(options)
+        return toolReply('c-active', 'dump_log', { text: fullLog, command: 'step2' })(options)
+      },
+      (options) => {
+        seen.push(options)
+        const preview = resultText(options.messages.findLast(m => m.role === 'tool')!)
+        const seq = Number(/seq=(\d+)/.exec(preview)![1])
+        return toolReply('r-active', 'recall_archived_tool', { seq, offset: 0, limit: 64_000 })(options)
+      },
+      (options) => {
+        seen.push(options)
+        return textReply('step 2 ok')(options)
+      },
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+
+    const agent = await h.agent('frozen-toolstep')
+    unrestrictRecall = agent.ctx.tools.restrict({ deny: ['recall_archived_tool'] })
+    // 在第 2 步进入 pre-step 时解除限制：此时本步 ToolStep 已在 systemPrompt 阶段冻结（不含 recall_archived_tool）。
+    h.ctx.on('agent/pre-step', async (_payload, next) => {
+      preSteps += 1
+      if (preSteps === 2) {
+        unrestrictRecall?.()
+        unrestrictRecall = undefined
+      }
+      return next()
+    })
+
+    await h.say(agent, 'turn 1')
+    expect(toolsOf(seen[1])).not.toContain('recall_archived_tool')
+    expect(resultText(seen[1]!.messages.findLast(m => m.role === 'tool')!)).toBe(fullLog)
+    expect(foldOf(agent.session).archivedSeqs).toEqual([])
+
+    // 对照会话：冻结 ToolStep 声明了 recall_archived_tool 且无工具历史变更，正常截流并支持回取。
+    const activeAgent = await h.agent('active-toolstep')
+    await h.say(activeAgent, 'turn 2')
+    expect(toolsOf(seen[2])).toContain('recall_archived_tool')
+    expect(resultText(seen[3]!.messages.findLast(m => m.role === 'tool')!)).toContain(ACC_INGRESS_PREVIEW_MARKER)
+    expect(foldOf(activeAgent.session).archivedSeqs).toHaveLength(1)
+    expect(callsOf(activeAgent.session).at(-1)?.text).toContain(fullLog)
+  })
+
+  it('skips ingress surface replace when in-history tool updates are active or pending so tool-registry developer history stays intact', async () => {
+    const fullLog = bigBuildLog()
+    const extraTool = defineTool({
+      name: 'extra_probe',
+      description: 'Added dynamically to trigger in-history tool update.',
+      parameters: { value: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return args.value },
+    })
+
+    const h = await mountAcc([
+      textReply('turn 1 ok'),
+      toolReply('c-big', 'dump_log', { text: fullLog, command: 'after dynamic tool add' }),
+      textReply('turn 2 ok'),
+    ], {
+      config: Object.assign({}, ACTIVE, { losslessToolArchive: true, ingressOffloadTokens: 300 }),
+      before: async (ctx) => {
+        ctx.tools.register(dumpLogTool)
+      },
+    })
+    h.adapter.toolUpdate = 'in-history'
+    h.adapter.systemPromptUpdate = 'in-history'
+
+    const agent = await h.agent('in-history-tool-update')
+    await h.say(agent, 'step 1')
+    h.ctx.tools.register(extraTool)
+    await h.say(agent, 'step 2')
+
+    const lastRequest = h.adapter.requests.at(-1)!
+    expect(lastRequest.messages.some(m => m.role === 'developer')).toBe(true)
+    expect(agent.session.toolHistory().updates.length).toBeGreaterThan(0)
+    expect(resultText(lastRequest.messages.findLast(m => m.role === 'tool')!)).toBe(fullLog)
+    expect(foldOf(agent.session).archivedSeqs).toEqual([])
+    const headers = agent.session.snapshotEvents()
+      .filter((e): e is Extract<typeof e, { type: 'request/header' }> => e.type === 'request/header')
+    expect(headers.map(e => e.data.reason)).toEqual(['initial', 'change'])
+    expect(headers.some(e => e.data.startsSeries === true)).toBe(false)
+  })
+
+  it('respects modelPolicies maxOverflowRetries overrides in native overflow relay when ACC tools are unreachable', async () => {
+    const runCodeTool = defineTool({
+      name: 'run_code',
+      description: 'Runs a PTC program.',
+      parameters: { code: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return `ran:${args.code}` },
+    })
+    const installPtcRoot = (agent: Agent): void => {
+      const root: ToolRegistry = {
+        include: () => () => {},
+        get: name => (name === 'run_code' ? runCodeTool : undefined),
+        getAll: () => [runCodeTool],
+      }
+      agent.ctx.tools.setRoot(root)
+    }
+
+    // 1) 全局 maxOverflowRetries=1 但 modelPolicies 覆盖为 0：溢出时不发原生摘要请求也不重试。
+    const disabledHost = await mountAcc([
+      textReply('seed ok'),
+      () => [
+        { type: 'block-start', index: 0, blockType: 'text' },
+        { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+      ],
+      textReply('should not retry'),
+    ], {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: {
+        auto: false,
+        thresholdRatio: 0.99,
+        headroomTokens: 1,
+        retainRatio: 0.001,
+        maxOverflowRetries: 1,
+        modelPolicies: [{ provider: PROVIDER, model: MODEL, maxOverflowRetries: 0 }],
+      },
+    })
+    const disabledAgent = await disabledHost.agent('relay-policy-zero')
+    installPtcRoot(disabledAgent)
+    await disabledHost.say(disabledAgent, bulk('SEED_ZERO ', 900))
+    await disabledHost.say(disabledAgent, 'trigger-overflow')
+    expect(disabledHost.adapter.requests.some(r => r.purpose === 'compaction')).toBe(false)
+    expect(disabledAgent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(false)
+
+    // 2) 全局 maxOverflowRetries=0 但 modelPolicies 覆盖为 1：溢出时触发原生摘要并重试 1 次恢复。
+    let overflowed = false
+    const enabledScript = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') return textReply('POLICY_OVERRIDE_SUMMARY')(options)
+      const last = options.messages.at(-1)
+      const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+      if (text === 'trigger-overflow' && !overflowed) {
+        overflowed = true
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      return textReply('policy-recovered')(options)
+    }
+    const enabledHost = await mountAcc(Array.from({ length: 8 }, () => enabledScript), {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: {
+        auto: false,
+        thresholdRatio: 0.99,
+        headroomTokens: 1,
+        retainRatio: 0.001,
+        maxOverflowRetries: 0,
+        modelPolicies: [{ provider: PROVIDER, model: MODEL, maxOverflowRetries: 1 }],
+      },
+    })
+    const enabledAgent = await enabledHost.agent('relay-policy-one')
+    installPtcRoot(enabledAgent)
+    await enabledHost.say(enabledAgent, bulk('SEED_ONE ', 900))
+    await enabledHost.say(enabledAgent, 'trigger-overflow')
+    expect(overflowed).toBe(true)
+    expect(enabledHost.adapter.requests.some(r => r.purpose === 'compaction')).toBe(true)
+    const msgs = enabledAgent.session.deriveMessages()
+    expect(msgs.some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    expect(msgs.at(-1)?.content).toEqual([{ type: 'text', text: 'policy-recovered' }])
   })
 })

@@ -6,10 +6,13 @@
 
 import z from '@deepseek-ai/schemastery'
 import {
+  ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS,
   ACC_DEFAULT_PARAMS,
   ACC_DEFAULT_PERCENT_PARAMS,
+  ACC_DEFAULT_REFERENCE_WINDOW_CAP,
   ACC_IMAGE_DEFAULTS,
   ACC_MANIFEST_RENDER_BUDGET_MIN,
+  effectiveReferenceWindow,
   tokenBudget,
   type AccParams,
   type TokenUnit,
@@ -28,6 +31,8 @@ export interface Config {
   pricingUrlDomestic?: string
   /** 仅组合层覆写：海外镜像 JSON URL。 */
   pricingUrlOverseas?: string
+  /** 仅组合层/测试覆写：自定义定价缓存根目录（省略时遵循 `$DSH_HOME` → `~/.dsh`）。 */
+  pricingDshHome?: string
   /**
    * independent folds a thinking block on its own; with-tools keeps it until the tool pairs of
    * the same assistant message fold, for providers that reject a thinking block whose tool calls vanished.
@@ -37,7 +42,7 @@ export interface Config {
   l1?: number
   /** Unit of l1. */
   l1Unit?: TokenUnit
-  /** Pressure line L2; crossing it starts the milestone notices. */
+  /** Pressure line L2; crossing it starts step-based periodic and pressure checks between L2 and L3. */
   l2?: number
   /** Unit of l2. */
   l2Unit?: TokenUnit
@@ -55,6 +60,8 @@ export interface Config {
   minCompressUnit?: TokenUnit
   /** 是否在压缩折叠大段工具结果（≥512 字符）时写入无损回取索引/墓碑，并开放 `recall_archived_tool`；默认关闭。 */
   losslessToolArchive?: boolean
+  /** Estimated token threshold for offloading oversized non-read tool outputs before the next model request; default 4000, 0 disables it. */
+  ingressOffloadTokens?: number
   /** Hard ceiling of the summary budget. */
   summaryBudgetMax?: number
   /** Unit of summaryBudgetMax. */
@@ -71,8 +78,6 @@ export interface Config {
   tailTokensUnit?: TokenUnit
   /** Additional most recent genuine user inputs the protected tail keeps. */
   tailUserMessages?: number
-  /** Milestone lines spread evenly between L2 and L3; 0 keeps that band silent. */
-  milestoneSteps?: number
   /** Upper bound the compression zone may occupy. */
   zoneLimitRatio?: number
   /** Unit of zoneLimitRatio. */
@@ -85,6 +90,8 @@ export interface Config {
   imageTargetKB?: number
   /** 单张请求图片的硬上限体积（KB）；超出时继续缩小分辨率，默认 350KB。 */
   imageMaxKB?: number
+  /** Upper bound (K tokens) used as the reference window for percent-based thresholds; 0 disables the cap, defaulting to 0. */
+  referenceWindowCap?: number
   /** Space reserved for output. */
 }
 
@@ -114,14 +121,15 @@ export const Config = z.object({
   minCompressUnit: UNIT.default('percent').volatile(),
   summaryBudgetMax: z.number().step(1).min(1).volatile(),
   summaryBudgetMaxUnit: UNIT.default('percent').volatile(),
+  referenceWindowCap: z.number().step(1).min(0).volatile(),
   losslessToolArchive: z.boolean().default(false).volatile(),
+  ingressOffloadTokens: z.number().step(1).min(0).volatile(),
   manifestRenderBudget: z.number().step(1).min(0).volatile(),
   summaryDivisor: z.number().step(1).min(1).default(ACC_DEFAULT_PARAMS.summaryDivisor).volatile(),
   tailTurns: z.number().step(1).min(0).volatile(),
   tailTokens: z.number().step(1).min(0).volatile(),
   tailTokensUnit: UNIT.default('percent').volatile(),
   tailUserMessages: z.number().step(1).min(0).volatile(),
-  milestoneSteps: z.number().step(1).min(0).volatile(),
   zoneLimitRatio: z.number().min(0).volatile(),
   zoneLimitUnit: UNIT.default('percent').volatile(),
   imageCompression: z.boolean().default(ACC_IMAGE_DEFAULTS.enabled).volatile(),
@@ -140,6 +148,8 @@ export interface ResolvedConfig {
   readonly pricingUrl?: string
   readonly pricingUrlDomestic?: string
   readonly pricingUrlOverseas?: string
+  /** 仅组合层/测试覆写的定价缓存根目录。 */
+  readonly pricingDshHome?: string
   readonly thinkingMode: 'independent' | 'with-tools'
   readonly lines: Readonly<Pick<AccParams, 'l1' | 'l2' | 'l3'>>
   readonly l1Unit: TokenUnit
@@ -154,8 +164,12 @@ export interface ResolvedConfig {
   /** 摘要预算上限的原始值。 */
   readonly summaryBudgetMax: number
   readonly summaryBudgetMaxUnit: TokenUnit
+  /** 计算百分比档位时的参考窗口上限（千 token）；0 表示不限。 */
+  readonly referenceWindowCap: number
   /** 是否开启可选无损工具归档（基于 DSH 会话日志按 seq 回取）。 */
   readonly losslessToolArchive: boolean
+  /** 发送给模型前（`agent/pre-step`）对新落盘超大非只读工具结果入站截流的估算 token 阈值；0 表示关闭。 */
+  readonly ingressOffloadTokens: number
   /** 每轮 `context_status` 清单的渲染 token 预算。 */
   readonly manifestRenderBudget: number
   readonly summaryDivisor: number
@@ -164,7 +178,6 @@ export interface ResolvedConfig {
   readonly tailTokens: number
   readonly tailTokensUnit: TokenUnit
   readonly tailUserMessages: number
-  readonly milestoneSteps: number
   readonly zoneLimitRatio: number
   readonly zoneLimitUnit: TokenUnit
   /** 是否开启发送前图片自动压缩。 */
@@ -177,7 +190,7 @@ export interface ResolvedConfig {
   readonly imageMaxKB: number
 }
 
-/** 档位判定使用的完整参数：档位参数加上 thinking 块的压缩方式。 */
+/** 档位判定使用的完整参数：档位参数加上 thinking 块模式。 */
 export type AccRuntimeParams = AccParams & Pick<ResolvedConfig, 'thinkingMode'>
 
 /**
@@ -225,6 +238,9 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     ...(typeof config.pricingUrlOverseas === 'string' && config.pricingUrlOverseas !== ''
       ? { pricingUrlOverseas: config.pricingUrlOverseas }
       : {}),
+    ...(typeof config.pricingDshHome === 'string' && config.pricingDshHome !== ''
+      ? { pricingDshHome: config.pricingDshHome }
+      : {}),
     thinkingMode: config.thinkingMode ?? 'independent',
     lines: Object.freeze(lines),
     l1Unit: config.l1Unit ?? 'percent',
@@ -236,14 +252,15 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     minCompressUnit: config.minCompressUnit ?? 'percent',
     summaryBudgetMax: config.summaryBudgetMax ?? defaults.summaryBudgetMax,
     summaryBudgetMaxUnit: config.summaryBudgetMaxUnit ?? 'percent',
+    referenceWindowCap: config.referenceWindowCap ?? ACC_DEFAULT_REFERENCE_WINDOW_CAP,
     losslessToolArchive: config.losslessToolArchive ?? false,
+    ingressOffloadTokens: config.ingressOffloadTokens ?? ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS,
     manifestRenderBudget: Math.max(ACC_MANIFEST_RENDER_BUDGET_MIN, config.manifestRenderBudget ?? defaults.manifestRenderBudget),
     summaryDivisor: config.summaryDivisor ?? ACC_DEFAULT_PARAMS.summaryDivisor,
     tailTurns: config.tailTurns ?? ACC_DEFAULT_PARAMS.tailTurns,
     tailTokens: config.tailTokens ?? defaults.tailTokens,
     tailTokensUnit: config.tailTokensUnit ?? 'percent',
     tailUserMessages: config.tailUserMessages ?? ACC_DEFAULT_PARAMS.tailUserMessages,
-    milestoneSteps: config.milestoneSteps ?? ACC_DEFAULT_PARAMS.milestoneSteps,
     zoneLimitRatio: config.zoneLimitRatio ?? defaults.zoneLimitRatio,
     zoneLimitUnit: config.zoneLimitUnit ?? defaults.zoneLimitUnit,
     imageCompression: config.imageCompression ?? ACC_IMAGE_DEFAULTS.enabled,
@@ -260,20 +277,25 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
  * @returns 本轮判定使用的完整参数。
  */
 export function paramsFor(config: ResolvedConfig, contextWindow: number | undefined): AccRuntimeParams {
+  const refWindow = effectiveReferenceWindow(contextWindow, config.referenceWindowCap)
+  // l3 的 80% 安全护栏必须看模型真实窗口，否则 1M 模型封顶后无法通过 fixed 超过 320K，小窗 fixed 超配也仍须被真实窗口夹紧。
+  const hardCap = contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
+    ? Math.floor(contextWindow * 0.8)
+    : Number.POSITIVE_INFINITY
   const l3 = Math.min(
-    tokenBudget(config.lines.l3, config.l3Unit, contextWindow, ACC_DEFAULT_PARAMS.l3),
-    contextWindow === undefined ? Number.POSITIVE_INFINITY : Math.floor(contextWindow * 0.8),
+    tokenBudget(config.lines.l3, config.l3Unit, refWindow, ACC_DEFAULT_PARAMS.l3),
+    hardCap,
   )
-  const l2 = Math.min(tokenBudget(config.lines.l2, config.l2Unit, contextWindow, ACC_DEFAULT_PARAMS.l2), l3)
-  const l1 = Math.min(tokenBudget(config.lines.l1, config.l1Unit, contextWindow, ACC_DEFAULT_PARAMS.l1), l2)
+  const l2 = Math.min(tokenBudget(config.lines.l2, config.l2Unit, refWindow, ACC_DEFAULT_PARAMS.l2), l3)
+  const l1 = Math.min(tokenBudget(config.lines.l1, config.l1Unit, refWindow, ACC_DEFAULT_PARAMS.l1), l2)
   return {
     ...config,
     l1,
     l2,
     l3,
-    target: tokenBudget(config.target, config.targetUnit, contextWindow, ACC_DEFAULT_PARAMS.target),
-    minCompress: tokenBudget(config.minCompress, config.minCompressUnit, contextWindow, ACC_DEFAULT_PARAMS.minCompress),
-    summaryBudgetMax: tokenBudget(config.summaryBudgetMax, config.summaryBudgetMaxUnit, contextWindow, ACC_DEFAULT_PARAMS.summaryBudgetMax),
-    tailTokens: tokenBudget(config.tailTokens, config.tailTokensUnit, contextWindow, ACC_DEFAULT_PARAMS.tailTokens),
+    target: tokenBudget(config.target, config.targetUnit, refWindow, ACC_DEFAULT_PARAMS.target),
+    minCompress: tokenBudget(config.minCompress, config.minCompressUnit, refWindow, ACC_DEFAULT_PARAMS.minCompress),
+    summaryBudgetMax: tokenBudget(config.summaryBudgetMax, config.summaryBudgetMaxUnit, refWindow, ACC_DEFAULT_PARAMS.summaryBudgetMax),
+    tailTokens: tokenBudget(config.tailTokens, config.tailTokensUnit, refWindow, ACC_DEFAULT_PARAMS.tailTokens),
   }
 }

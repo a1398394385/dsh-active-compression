@@ -9,11 +9,12 @@
 
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { ToolContextUnavailableError, defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { ToolContextUnavailableError, defineTool, type ToolDefinition, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ARCHIVE_READ_DEFAULT_LIMIT, ARCHIVE_READ_MAX_LIMIT, recallArchivedTool, type RecallArchiveArgs } from './archive.ts'
 import type { ResolvedConfig } from './config.ts'
 import { AccCompactionError } from './error.ts'
 import { currentRoute } from './measure.ts'
+import type { PricingLookup } from './pricing.ts'
 import type { AccFoldState } from './rebuild.ts'
 import { compressContext, runtimeOf, statusText, takeSnapshot, type AccRuntime, type AccSnapshot } from './runtime.ts'
 
@@ -28,23 +29,26 @@ Each manifest line is bN | tokens | age | intent:
 - age: number of real user turns since the block; 0t is the current turn. Tool steps and injected hints do not count.
 - intent: truncated one-line preview of the block (tool call intent for tool blocks).
 
-Every call returns the latest snapshot and refreshes the round: the manifest it returns is THE compression scope — compress_context keep ids must come from the most recent context_status return, and a successful compress consumes it. Call any time; a good habit is to check after finishing a stage of work and compress what has settled.`
+Every call returns the latest snapshot and refreshes the round: the manifest it returns is THE compression scope — compress_context keep ids must come from the most recent context_status return, and a successful compress consumes it. When a final notice or forced round supplies a manifest, use it directly. During a forced round, context_status is unavailable.`
 
 const COMPRESS_DESCRIPTION
   = `Compress old conversation blocks into a summary (context management).
 
-Call context_status first: its manifest lists this round's compressible blocks as bN short ids (largest first). Then call with:
+Use the latest valid, unconsumed manifest. If none is available, call context_status first. When a final notice or forced round supplies a manifest, use it directly. During a forced round, context_status is unavailable. Call compress_context alone in its own assistant step, never alongside other tools or inside a nested program.
+
+Pass:
 - keep: the bN short ids from that manifest that must stay in the context verbatim (recent/important ones).
 - summary: a working-state summary of every listed block NOT kept, structured in three parts:
   1. established findings: conclusions, root causes, exact file paths/values/decisions that later work depends on;
   2. workspace state: files changed so far, tests run and their results, environment facts;
   3. remaining actions: what is still to be done, starting with your concrete next step.
   Unresolved issues recorded in the summary must be consistent with the remaining actions — never state an open problem and then propose to finish (summary self-consistency).
+  Keep the summary within the summary budget reported in the active manifest.
 
-One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep. A good habit: check context_status and compress after finishing a stage of work, before the context grows large.`
+One successful compress consumes the manifest — call context_status again for the next round. Compressed blocks leave the context and are represented by a persistent summary; details folded into a summary are gone from the context, so record what later work depends on (paths, values, decisions) in the summary text itself. The protected tail and blocks outside the manifest are never compressed — do not list them in keep.`
 
 const RECALL_ARCHIVE_DESCRIPTION
-  = `List, search, or read archived tool results folded out of this session's context (lossless, backed by session log).
+  = `List, search, or read archived tool results folded out of context or offloaded on ingress (lossless, backed by session log).
 
 Four modes by arguments:
 - {}: list archived tool results (newest first, with seq, tool, call intent, size, and brief).
@@ -68,6 +72,8 @@ export interface AccToolDeps {
   config: ResolvedConfig
   /** ACC 折叠单元的读取入口。 */
   fold: ProjectionHandle<AccFoldState>
+  /** 同步读取已加载的定价查询器（用于常规回本步数估算）。 */
+  readonly getPricingLookup?: (() => PricingLookup | undefined) | undefined
 }
 
 /**
@@ -87,7 +93,9 @@ function scopeOf(exec: ToolRunContext, deps: AccToolDeps): ToolScope {
   const runtime = runtimeOf(session)
   // 工具只在一步的 tool-call 之后执行，最后一条 assistant 消息就是本步实际使用的模型。
   const route = currentRoute(session)
-  const snapshot = takeSnapshot(session, fold, deps.config, runtime.anchor, route, runtime.forced)
+  const snapshot = takeSnapshot(session, fold, deps.config, runtime.anchor, route, runtime.forced, {
+    pricingLookup: deps.getPricingLookup?.(),
+  })
   return { session, fold, runtime, snapshot }
 }
 
@@ -117,6 +125,30 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
 }
 
 /**
+ * 判定 `compress_context` 是否在嵌套程序中或与同一步的其他工具并发调用。
+ * @param exec - 当前工具执行上下文。
+ * @param session - 调用所属的会话。
+ * @returns 触发并发守卫时的拒绝原因；允许单独执行时返回 `undefined`。
+ */
+export function concurrentCompressReason(exec: Readonly<ToolExecution>, session: Session): string | undefined {
+  if (exec.parent !== undefined || (exec.rootCallId !== undefined && exec.rootCallId !== exec.callId)) {
+    return 'compress_context must be called directly and alone, not inside a nested program. Retry calling only compress_context.'
+  }
+  const messages = session.deriveMessages()
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message === undefined || message.role !== 'assistant') continue
+    if (!message.content.some(block => block.type === 'tool-call' && block.id === exec.callId)) continue
+    const toolCallCount = message.content.filter(block => block.type === 'tool-call').length
+    if (toolCallCount > 1) {
+      return 'compress_context must be called alone (not alongside other tool calls in the same assistant step). Retry calling only compress_context.'
+    }
+    return undefined
+  }
+  return undefined
+}
+
+/**
  * `compress_context` 的执行体。
  * @param exec - 工具执行上下文。
  * @param deps - 工具依赖。
@@ -124,7 +156,14 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
  * @returns 提交结果的 JSON 文本。
  */
 function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: string[]; summary: string }): string {
-  const { session, fold, runtime, snapshot } = scopeOf(exec, deps)
+  const session = exec.agent?.session
+  /* v8 ignore next -- scoped tools resolve against an agent before the body runs; an agent-less call fails resolution */
+  if (session === undefined) {
+    throw new ToolContextUnavailableError('ACC tools require a calling agent (exec.agent was undefined)')
+  }
+  const concurrent = concurrentCompressReason(exec, session)
+  if (concurrent !== undefined) throw new AccCompactionError(concurrent, 'ACC_CONCURRENT_COMPRESS')
+  const { fold, runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
   return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced, deps.config.losslessToolArchive)
 }
@@ -168,6 +207,7 @@ export function createAccTools(deps: AccToolDeps): [ToolDefinition, ToolDefiniti
   const compress = defineTool({
     name: 'compress_context',
     description: COMPRESS_DESCRIPTION,
+    isConcurrencySafe: () => false,
     parameters: {
       keep: {
         type: 'array',

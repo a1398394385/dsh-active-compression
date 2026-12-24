@@ -10,7 +10,7 @@
 export interface AccParams {
   /** 激活线：总上下文严格大于它时两个工具可用。 */
   l1: number
-  /** 加压线：超过后进入里程碑提醒带。 */
+  /** 加压线：超过后进入 L2 按步周期纠偏与高风险预警带。 */
   l2: number
   /** 截断线：超过后发送最后通牒并按强力语义压缩。 */
   l3: number
@@ -30,16 +30,22 @@ export interface AccParams {
   tailTokens: number
   /** 尾部保护区额外保留的最近真实用户输入条数。 */
   tailUserMessages: number
-  /** L2 到 L3 之间均分的里程碑子线数；0 表示该段静默。 */
-  milestoneSteps: number
   /** 压缩区上限的原始值，单位见 `zoneLimitUnit`；超过即进入待强力状态。 */
   zoneLimitRatio: number
   /** 压缩区上限的单位。 */
   zoneLimitUnit: TokenUnit
+  /** 计算百分比档位时的参考窗口上限（千 token）；0 表示不限，仅对更大窗口生效。 */
+  referenceWindowCap: number
 }
 
 /** 一个 token 类字段的单位：`fixed` 为千 token，`percent` 为窗口百分比。 */
 export type TokenUnit = 'fixed' | 'percent'
+
+/** 百分比档位换算所用的默认参考窗口上限（千 token）；0 表示不限。 */
+export const ACC_DEFAULT_REFERENCE_WINDOW_CAP = 0
+
+/** 入站截流默认触发阈值（估算 token 数）；0 表示关闭。 */
+export const ACC_DEFAULT_INGRESS_OFFLOAD_TOKENS = 4_000
 
 /** 清单渲染预算的默认值，按 token 绝对值计。 */
 export const ACC_MANIFEST_RENDER_BUDGET = 12_000
@@ -68,9 +74,9 @@ export const ACC_DEFAULT_PARAMS: AccParams = Object.freeze({
   tailTurns: 4,
   tailTokens: 10,
   tailUserMessages: 20,
-  milestoneSteps: 10,
   zoneLimitRatio: 35,
   zoneLimitUnit: 'fixed',
+  referenceWindowCap: ACC_DEFAULT_REFERENCE_WINDOW_CAP,
 })
 
 /**
@@ -89,9 +95,9 @@ export const ACC_DEFAULT_PERCENT_PARAMS: AccParams = Object.freeze({
   tailTurns: 4,
   tailTokens: 1,
   tailUserMessages: 20,
-  milestoneSteps: 10,
   zoneLimitRatio: 35,
   zoneLimitUnit: 'percent',
+  referenceWindowCap: ACC_DEFAULT_REFERENCE_WINDOW_CAP,
 })
 
 /** 总上下文所处的档位；`none` 表示未过激活线。 */
@@ -118,19 +124,6 @@ export function computeTier(totalTokens: number, p: AccParams): AccTier {
   if (totalTokens > p.l2) return 'L2'
   if (totalTokens > p.l1) return 'L1'
   return 'none'
-}
-
-/**
- * L2 到 L3 带内的里程碑序号：第 k 条子线位于 `l2 + k·(l3 − l2) / steps`。
- * 不超过 L2、子线数为 0 或 L3 不高于 L2 时返回 0；超过 L3 时饱和为子线数。
- * @param totalTokens - 完整请求总量的判定值。
- * @param p - 档位参数。
- * @returns 已越过的最高子线序号（从 1 起），或 0。
- */
-export function milestoneFor(totalTokens: number, p: AccParams): number {
-  if (totalTokens <= p.l2 || p.milestoneSteps <= 0 || p.l3 <= p.l2) return 0
-  if (totalTokens > p.l3) return p.milestoneSteps
-  return Math.min(p.milestoneSteps, Math.ceil(((totalTokens - p.l2) * p.milestoneSteps) / (p.l3 - p.l2)))
 }
 
 /**
@@ -176,7 +169,24 @@ export function computeSummaryBudget(
  */
 export function zoneLimitTokens(contextWindow: number | undefined, p: AccParams): number {
   if (p.zoneLimitUnit === 'fixed') return p.zoneLimitRatio * 1000
-  return contextWindow === undefined ? 0 : Math.floor(contextWindow * (p.zoneLimitRatio / 100))
+  const refWindow = effectiveReferenceWindow(contextWindow, p.referenceWindowCap)
+  return refWindow === undefined ? 0 : Math.floor(refWindow * (p.zoneLimitRatio / 100))
+}
+
+/**
+ * 计算百分比档位换算所用的参考窗口。
+ * 仅对大于上限的模型生效，避免高上限把小窗口模型抬高；上限为 0 或非正数时不封顶。
+ * @param contextWindow - 当前模型的上下文窗口；未知或非正数时返回 `undefined`。
+ * @param capKt - 参考窗口上限（千 token）；0 或非正数表示不限。
+ * @returns 用于百分比换算的窗口 token 数，或 `undefined`。
+ */
+export function effectiveReferenceWindow(
+  contextWindow: number | undefined,
+  capKt: number,
+): number | undefined {
+  if (!usableWindow(contextWindow)) return undefined
+  if (!Number.isFinite(capKt) || capKt <= 0) return contextWindow
+  return Math.min(contextWindow, Math.round(capKt * 1000))
 }
 
 /**

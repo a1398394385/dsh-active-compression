@@ -384,6 +384,63 @@ describe('active-compression client settings & stats section', () => {
     expect(toggleAll).not.toHaveBeenCalled()
   })
 
+  it('renders PTC unsupported tag, disables taking over PTC presets, and allows restoring misconfigured ones', async () => {
+    let current = makeSnapshot({
+      writable: true,
+      allPresetsAccReady: false,
+      presets: [
+        {
+          entryId: 'preset-ptc-clean',
+          presetId: 'ptc-clean',
+          name: 'PTC clean',
+          autoCompactionDisabled: false,
+          manualCompactHidden: false,
+          accReady: false,
+          unsupportedReason: 'ptc',
+        },
+        {
+          entryId: 'preset-ptc-broken',
+          presetId: 'ptc-broken',
+          name: 'PTC broken',
+          autoCompactionDisabled: true,
+          manualCompactHidden: true,
+          accReady: false,
+          unsupportedReason: 'ptc',
+        },
+      ],
+    })
+    const overview = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggleAll = vi.fn(async () => ({ ok: true as const, value: current }))
+    const toggleOne = vi.fn(async (entryId: string, enabled: boolean) => {
+      current = {
+        ...current,
+        presets: current.presets.map(preset => preset.entryId === entryId
+          ? { ...preset, autoCompactionDisabled: enabled, manualCompactHidden: enabled, accReady: false }
+          : preset),
+      }
+      return { ok: true as const, value: current }
+    })
+    const { ctx, injected } = await setupClient(overview, toggleAll, undefined, toggleOne)
+    renderSection(ctx, injected)
+
+    await waitFor(() => { expect(screen.getByText('PTC clean')).toBeTruthy() })
+    expect(screen.getAllByText('PTC unsupported')).toHaveLength(2)
+    // 仅有 PTC preset 时，顶部全部接管按钮应禁用。
+    expect((screen.getByRole('button', { name: 'Take over all' }) as HTMLButtonElement).disabled).toBe(true)
+
+    const cleanRow = document.querySelector('[data-acc-preset-id="ptc-clean"]') as HTMLElement
+    const cleanBtn = within(cleanRow).getByRole('button', { name: 'Use active compression' }) as HTMLButtonElement
+    expect(cleanBtn.disabled).toBe(true)
+
+    const brokenRow = document.querySelector('[data-acc-preset-id="ptc-broken"]') as HTMLElement
+    const restoreBtn = within(brokenRow).getByRole('button', { name: 'Restore native' }) as HTMLButtonElement
+    expect(restoreBtn.disabled).toBe(false)
+    fireEvent.click(restoreBtn)
+    await waitFor(() => {
+      expect(toggleOne).toHaveBeenCalledWith('preset-ptc-broken', false, expect.any(AbortSignal))
+    })
+  })
+
   it('surfaces load and toggle failures, read-only state, and empty states', async () => {
     let mode: 'fail-ok' | 'fail-throw' | 'readonly' | 'empty' = 'fail-ok'
     let toggleMode: 'fail-ok' | 'fail-throw' = 'fail-ok'
@@ -537,11 +594,12 @@ describe('active-compression client settings & stats section', () => {
     expect(placeholderOf('Verbatim ceiling')).toBe('10')
     expect(placeholderOf('Minimum fold')).toBe('15')
     expect(placeholderOf('Summary budget cap')).toBe('1')
+    expect(placeholderOf('Reference window cap')).toBe('0')
+    expect(placeholderOf('Ingress offload threshold')).toBe('4000')
     expect(placeholderOf('Manifest render budget')).toBe('12000')
     expect(placeholderOf('Tail turns')).toBe('4')
     expect(placeholderOf('Tail tokens')).toBe('1')
     expect(placeholderOf('Tail user messages')).toBe('20')
-    expect(placeholderOf('Milestone steps')).toBe('10')
     expect(placeholderOf('Zone limit')).toBe('35')
     expect(placeholderOf('Max long edge')).toBe('1568')
     expect(placeholderOf('Target size')).toBe('200')
@@ -556,17 +614,30 @@ describe('active-compression client settings & stats section', () => {
     const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
     const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
     const mutate = vi.fn(async () => true)
-    const configForms = makeConfigForms({ l1: 150, l1Unit: 'fixed' }, mutate)
+    const configForms = makeConfigForms({ l1: 150, l1Unit: 'fixed', milestoneSteps: 0, idleColdCacheMinutes: 30 } as Record<string, unknown>, mutate)
 
     const { ctx, injected } = await setupClient(overview, toggle, configForms)
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
-    expect(fields).toHaveLength(20)
+    expect(fields).toHaveLength(21)
     expect(fields[0]?.getAttribute('data-acc-field')).toBe('sessionPanelSection')
     expect(fields[1]?.getAttribute('data-acc-field')).toBe('pricingRegion')
     expect(fields[2]?.getAttribute('data-acc-field')).toBe('thinkingMode')
+    const guardGroup = screen.getByRole('heading', { name: 'Forcing & guards' }).closest('section') as HTMLElement
+    expect(guardGroup.querySelector('[data-acc-field="milestoneSteps"]')).toBeNull()
+    expect(guardGroup.querySelector('[data-acc-field="idleColdCacheMinutes"]')).toBeNull()
+    expect(guardGroup.querySelector('[data-acc-field="zoneLimitRatio"]')).toBeTruthy()
+    expect(screen.getByText('Crossing it starts step-based periodic and pressure checks between l2 and l3.')).toBeTruthy()
+    const budgetGroup = screen.getByRole('heading', { name: 'Compression budget' }).closest('section') as HTMLElement
+    const budgetFields = Array.from(budgetGroup.querySelectorAll('[data-acc-field]')) as HTMLElement[]
+    const firstBudgetField = budgetFields[0]!
+    expect(firstBudgetField.getAttribute('data-acc-field')).toBe('referenceWindowCap')
+    expect(within(firstBudgetField).getByText('K tokens')).toBeTruthy()
+    expect(budgetFields[1]?.getAttribute('data-acc-field')).toBe('losslessToolArchive')
+    expect(budgetFields[2]?.getAttribute('data-acc-field')).toBe('ingressOffloadTokens')
+    expect(within(budgetFields[2]!).getByText('tokens')).toBeTruthy()
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
 
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()

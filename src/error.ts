@@ -13,6 +13,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `ACC_CONTEXT_TOO_SMALL` — 总上下文未超过 L1 激活线。
  * - `ACC_NO_MANIFEST` — 本轮尚未生成候选清单。
  * - `ACC_MANIFEST_CONSUMED` — 本轮清单已被一次成功提交消费。
+ * - `ACC_MANIFEST_STALE` — 当轮清单中的块已进入保护区或不再是当前候选，需先刷新清单。
  * - `ACC_INVALID_KEEP` — keep 含不存在、已不活跃或处于保护区的块。
  * - `ACC_OVER_TARGET` — keep 超过目标线。
  * - `ACC_EMPTY_SUMMARY` — 摘要为空。
@@ -21,6 +22,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `ACC_INVARIANT_VIOLATED` — 写入前的表面不变量校验失败。
  * - `ACC_FORCED_ROUND` — 强制轮内调用了 `compress_context` 以外的工具。
  * - `ACC_ARCHIVE_NOT_FOUND` — 请求回取的 seq 不在本会话的归档白名单内，或不是工具结果事件。
+ * - `ACC_CONCURRENT_COMPRESS` — `compress_context` 与同轮其他工具并发调用，或嵌套在程序中调用。
  */
 export const ACC_ERROR_CODES = [
   'ACC_COMPOSITION_INVALID',
@@ -28,6 +30,7 @@ export const ACC_ERROR_CODES = [
   'ACC_CONTEXT_TOO_SMALL',
   'ACC_NO_MANIFEST',
   'ACC_MANIFEST_CONSUMED',
+  'ACC_MANIFEST_STALE',
   'ACC_INVALID_KEEP',
   'ACC_OVER_TARGET',
   'ACC_EMPTY_SUMMARY',
@@ -36,6 +39,7 @@ export const ACC_ERROR_CODES = [
   'ACC_INVARIANT_VIOLATED',
   'ACC_FORCED_ROUND',
   'ACC_ARCHIVE_NOT_FOUND',
+  'ACC_CONCURRENT_COMPRESS',
 ] as const
 
 /** {@link AccCompactionError} 的失败码集合。 */

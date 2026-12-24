@@ -139,6 +139,9 @@ describe('real Loader composition', () => {
       '        l1: 50000',
       '        l2: 100000',
       '        l3: 200000',
+      '        tailTurns: 0',
+      '        tailTokens: 0',
+      '        tailUserMessages: 0',
     ].join('\n'))
 
     context = new Context()
@@ -177,7 +180,9 @@ describe('real Loader composition', () => {
 
     const firstResult = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
     expect(firstResult?.type === 'tool/result' ? firstResult.data.error?.code : undefined).toBe('ACC_CONTEXT_TOO_SMALL')
-    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source.kind === 'acc-hint')).toBe(false)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message'
+      && event.data.source.kind === 'acc-hint'
+      && event.data.content.some(block => block.type === 'text' && !/^\[context: \d+K?\/\d+K?\]$/.test(block.text)))).toBe(false)
 
     await accEntry.update({
       ...accEntry.options,
@@ -202,6 +207,6 @@ describe('real Loader composition', () => {
     }
     expect(agent.session.snapshotEvents().some(event => event.type === 'user/message'
       && event.data.source.kind === 'acc-hint'
-      && event.data.content.some(block => block.type === 'text' && block.text.includes('Context total is large (L2).')))).toBe(true)
+      && event.data.content.some(block => block.type === 'text' && block.text.includes('[compression check]')))).toBe(true)
   })
 })
