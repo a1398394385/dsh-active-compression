@@ -4,6 +4,12 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import {
+  ARCHIVE_MIN_CHARS,
+  extractArchiveBrief,
+  formatArchiveIndexLine,
+  renderArchiveSection,
+} from '../src/archive.ts'
 import type { AccView } from '../src/blocks.ts'
 import { pricing } from '../src/measure.ts'
 import { ACC_COMPRESS_RECORD_TYPE, type AccBlockPart } from '../src/projection.ts'
@@ -20,6 +26,7 @@ interface PlanOptions {
   forced?: boolean
   body?: string
   tokensBefore?: number
+  archiveEnabled?: boolean
 }
 
 function plan(session: Session, ids: readonly string[], options: PlanOptions = {}): AccWritePlan {
@@ -36,6 +43,8 @@ function plan(session: Session, ids: readonly string[], options: PlanOptions = {
     { turn: fold.turn, step: fold.step },
     options.tokensBefore ?? 5_000,
     pricing,
+    'independent',
+    options.archiveEnabled ?? false,
   )
 }
 
@@ -531,5 +540,103 @@ describe('planWrites', () => {
     expect(toolPairingBalancedAfter(session, tail)).toBe(true)
     expect(session.deriveMessages().some(message => message.role === 'assistant'
       && message.content.some(block => block.type === 'tool-call' && block.id === callId))).toBe(true)
+  })
+
+  it('keeps prior archive visibility on strong compression and leaves normal compression unchanged', () => {
+    const pad = 'z'.repeat(ARCHIVE_MIN_CHARS + 32)
+    const session = createSession('strong-keepalive-writes')
+    writeSystem(session)
+    const t1 = writeTurn(session, 1, {
+      tools: [
+        ['bash', `old bash\n${pad}`, '{"command":"pnpm lint"}'],
+        ['grep', `old grep\n${pad}`, '{"pattern":"needle"}'],
+      ],
+    })
+    writeTurn(session, 2, { prompt: 'turn 2', text: 'reply 2' })
+    const t1Targets = t1.results.map(seq => blockId(seq, 'tool'))
+    commit(session, plan(session, t1Targets, { archiveEnabled: true }))
+    expect(foldOf(session).archivedSeqs).toHaveLength(2)
+
+    const t3 = writeTurn(session, 3, {
+      tools: [
+        ['read', `new read\n${pad}`, '{"path":"src/a.ts"}'],
+        ['bash', `new bash\n${pad}`, '{"command":"pnpm check"}'],
+      ],
+    })
+    writeTurn(session, 4, { prompt: 'turn 4', text: 'reply 4' })
+    const t3ReadOnly = [blockId(t3.results[0]!, 'tool')]
+    const t3Both = t3.results.map(seq => blockId(seq, 'tool'))
+
+    // 普通压缩不带历史保活提示，也不在只有 read 归档时渲染 <acc-archives>。
+    const normalRead = plan(session, t3ReadOnly, { method: 'normal', archiveEnabled: true })
+    const normalSummary = normalRead.inputs[0]?.[1]
+    expect(JSON.stringify(normalSummary)).not.toContain('<acc-archives>')
+
+    // 强压缩即使本轮只有 read（removedArchives 为空），也必须携带 total=3 的保活提示。
+    const strongReadOnly = plan(session, t3ReadOnly, { method: 'strong', archiveEnabled: true })
+    expect(strongReadOnly.data.archivedToolCount).toBe(1)
+    const readOnlySummaryInput = strongReadOnly.inputs[0]
+    const readOnlySummaryText = readOnlySummaryInput?.[0] === 'user/message'
+      ? readOnlySummaryInput[1].content.map(b => b.type === 'text' ? b.text : '').join('')
+      : ''
+    expect(readOnlySummaryText).toContain(renderArchiveSection([], { priorCount: 2, totalCount: 3 }))
+
+    // 强压缩同时存在 2 条历史归档与本轮 2 条新归档（1 read + 1 bash）时：
+    // - archivedToolCount / archivedTombBytes 仅统计本轮新归档；
+    // - <acc-archives> 包含 bash 索引行以及 (2 earlier, 4 total) 保活提示。
+    const strongMixed = plan(session, t3Both, { method: 'strong', archiveEnabled: true })
+    const bashOut = `new bash\n${pad}`
+    const expectedLine = formatArchiveIndexLine({
+      seq: t3.results[1]!,
+      toolName: 'bash',
+      intent: 'pnpm check',
+      rawBytes: Buffer.byteLength(bashOut, 'utf8'),
+      brief: extractArchiveBrief(bashOut),
+    })
+    expect(strongMixed.data.archivedToolCount).toBe(2)
+    expect(strongMixed.data.archivedTombBytes).toBe(Buffer.byteLength(expectedLine, 'utf8'))
+    const mixedSummaryInput = strongMixed.inputs[0]
+    const mixedText = mixedSummaryInput?.[0] === 'user/message'
+      ? mixedSummaryInput[1].content.map(b => b.type === 'text' ? b.text : '').join('')
+      : ''
+    expect(mixedText).toContain(expectedLine)
+    expect(mixedText).toContain('2 earlier, 4 total')
+    expect(mixedText).not.toContain(`seq=${t3.results[0]} read`)
+  })
+
+  it('pairs repeated toolCallIds by surface position so folding round 2 keeps round 1 intact', () => {
+    const pad = 'x'.repeat(ARCHIVE_MIN_CHARS + 32)
+    const session = createSession('surface-dup-callid')
+    writeSystem(session)
+    const t1 = writeTurn(session, 1, { prompt: 'turn 1', tools: [['bash', `first\n${pad}`, '{"command":"cmd-1"}', 'dup-id']] })
+    const t2 = writeTurn(session, 2, { prompt: 'turn 2', tools: [['bash', `second\n${pad}`, '{"command":"cmd-2"}', 'dup-id']] })
+    writeTurn(session, 3, { prompt: 'turn 3', text: 'tail' })
+
+    const view = viewOf(session, { tailTurns: 1, tailTokens: 0, tailUserMessages: 0 })
+    const fold = foldOf(session)
+    const planSecond = planWrites(
+      view,
+      fold,
+      view.blocks,
+      new Set([blockId(must(t2.user), 'user'), blockId(must(t2.results[0]), 'tool')]),
+      'normal',
+      false,
+      'folded turn 2 only',
+      { turn: fold.turn, step: fold.step },
+      4_000,
+      pricing,
+      'independent',
+      true,
+    )
+    expect(planSecond.data.archivedSeqs).toEqual([must(t2.results[0])])
+    expect(planSecond.data.stubbedResults).toEqual([])
+    commit(session, planSecond)
+
+    const nodes = session.surface.nodes
+    expect(nodes.includes(must(t1.assistant))).toBe(true)
+    expect(nodes.includes(must(t1.results[0]))).toBe(true)
+    expect(nodes.includes(must(t2.assistant))).toBe(false)
+    expect(nodes.includes(must(t2.results[0]))).toBe(false)
+    expect(toolPairingBalancedAfter(session, nodes.at(-1)!)).toBe(true)
   })
 })

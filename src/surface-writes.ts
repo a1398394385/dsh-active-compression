@@ -11,7 +11,7 @@
  * @module
  */
 
-import type { ContentBlock, Message, MessageSourceMap, ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, Message, MessageSourceMap, ToolCallBlock, ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createDeveloperMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import { SessionSeq, type SessionEventInput } from '@deepseek-ai/dsh-session'
@@ -24,10 +24,12 @@ import {
   renderArchiveSection,
   toolResultPlainText,
   type AccArchiveEntry,
+  type PriorArchiveSummary,
 } from './archive.ts'
-import { ACC_TOOL_NAMES, type AccBlock, type AccEntry, type AccPricing, type AccView } from './blocks.ts'
+import { ACC_TOOL_NAMES, pairToolEntries, type AccBlock, type AccPricing, type AccView } from './blocks.ts'
+import { resolveIngressArchiveEntry } from './ingress.ts'
 import type { AccArchiveMeta, AccBlockPart, AccCompressData, AccRange, AccRewrite } from './projection.ts'
-import type { AccFoldState, AccNode, ToolResultRest } from './rebuild.ts'
+import { toolResultErrorOf, type AccFoldState, type AccNode } from './rebuild.ts'
 
 /** 一次压缩要提交的全部内容。 */
 export interface AccWritePlan {
@@ -75,16 +77,6 @@ function remainingBlocks(message: Pick<Message, 'content'>, dropReasoning: boole
     if (block.type === 'reasoning') return !dropReasoning
     return block.type !== 'text' || !dropText
   })
-}
-
-/**
- * 把折叠时记下的失败信息还原成事件载荷里的形态：`null` 表示事件里没有这个字段。
- * @param error - 折叠状态里的失败信息。
- * @returns `tool/result` 事件载荷的 `error` 字段。
- */
-function errorOf(error: NonNullable<ToolResultRest['error']>): { name: string; code: string; reason?: string } {
-  const { reason, ...rest } = error
-  return { ...rest, ...(reason === null ? {} : { reason }) }
 }
 
 /**
@@ -172,36 +164,18 @@ export function planWrites(
       for (const block of entry.blocks) targets.add(blockId(block.ref.seq, block.ref.part))
     }
   }
-  const resultsByCall = new Map<string, AccEntry>()
-  const callMeta = new Map<string, { name: string; intent: string }>()
-  for (const entry of view.entries) {
-    if (entry.message.role === 'tool') resultsByCall.set(entry.message.toolCallId, entry)
-    if (entry.message.role === 'assistant') {
-      for (const block of entry.message.content) {
-        if (block.type === 'tool-call') {
-          callMeta.set(block.id, { name: block.name, intent: extractArchiveIntent(block.arguments) })
-        }
-      }
-    }
-  }
+  const pairing = pairToolEntries(view.entries)
   // ACC 自己的工具调用与结果在下一次成功压缩时随调用方一起清走：它是调用方整条移除的一部分，
   // 因此 keep、尾部保护以及尚未回执的普通调用都会阻止它（普通块的保护靠 targets 判断）。
   // 普通压缩只碰最后一个摘要之后的调用；冻结区里的旧 ACC 对交给强压缩。
   const accCallIds = new Set(fold.accCallIds)
-  const accCallIdsInView = new Set<string>()
-  for (const entry of view.entries) {
-    if (entry.message.role !== 'assistant') continue
-    for (const block of entry.message.content) {
-      if (block.type === 'tool-call' && (accCallIds.has(block.id) || ACC_TOOL_NAMES.has(block.name))) accCallIdsInView.add(block.id)
-    }
-  }
   const inAccCleanupScope = (index: number): boolean => index > view.zoneEdge || strong
-  const accCallIdsToDrop = new Set<string>()
+  const accCallsToDrop = new Set<ToolCallBlock>()
   for (const [index, entry] of view.entries.entries()) {
     if (!inAccCleanupScope(index) || entry.message.role !== 'assistant') continue
     for (const block of entry.message.content) {
-      if (block.type === 'tool-call' && accCallIdsInView.has(block.id) && resultsByCall.has(block.id)) {
-        accCallIdsToDrop.add(block.id)
+      if (block.type === 'tool-call' && ACC_TOOL_NAMES.has(block.name) && pairing.resultForCall.has(block)) {
+        accCallsToDrop.add(block)
       }
     }
   }
@@ -209,12 +183,8 @@ export function planWrites(
   // 第一遍决定哪些调用方整条移除：删完只剩工具调用，且这些调用回答的结果全部离开 surface。
   // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩。
   const callersToRemove = new Set<SessionSeq>()
-  const knownCalls = new Set<string>()
   for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'assistant') continue
-    for (const block of entry.message.content) {
-      if (block.type === 'tool-call') knownCalls.add(block.id)
-    }
     // with-tools 下推理块不进清单，只有整组工具调用都能离开时才随它们一起回收；保护区内的条目除外。
     const reasoningFollowsTools = thinkingMode === 'with-tools'
       && !view.protectedIndices.has(index)
@@ -223,10 +193,10 @@ export function planWrites(
       || entry.blocks.some(block => block.ref.part === 'reasoning' && targets.has(blockId(block.ref.seq, 'reasoning')))
     const dropText = entry.blocks.some(block => block.ref.part === 'text' && targets.has(blockId(block.ref.seq, 'text')))
     const rest = remainingBlocks(entry.message, dropReasoning, dropText)
-      .filter(block => block.type !== 'tool-call' || !accCallIdsToDrop.has(block.id))
+      .filter(block => block.type !== 'tool-call' || !accCallsToDrop.has(block))
     const resultsLeave = rest.every((block) => {
       if (block.type !== 'tool-call') return true
-      const result = resultsByCall.get(block.id)
+      const result = pairing.resultForCall.get(block)
       // 结果尚未落盘的调用（例如正在执行的 compress_context）不能当成“结果已经离开”。
       if (result === undefined) return false
       return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
@@ -237,7 +207,7 @@ export function planWrites(
   const accResultSeqsToRemove = new Set<SessionSeq>()
   for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'tool' || !inAccCleanupScope(index)) continue
-    if (accCallIds.has(entry.message.toolCallId) && !accCallIdsInView.has(entry.message.toolCallId)) {
+    if (!pairing.callForResultSeq.has(entry.node.seq) && accCallIds.has(entry.message.toolCallId)) {
       accResultSeqsToRemove.add(entry.node.seq)
     }
   }
@@ -257,7 +227,7 @@ export function planWrites(
         removed.add(entry.node.seq)
         for (const block of entry.message.content) {
           if (block.type === 'tool-call') {
-            const result = resultsByCall.get(block.id)
+            const result = pairing.resultForCall.get(block)
             if (result !== undefined) removed.add(result.node.seq)
           }
         }
@@ -278,7 +248,7 @@ export function planWrites(
       // 调用方留下的结果不置空，换成残桩，调用与结果仍然成对；没有调用方的结果
       // （源视图里的配对缺口）没有调用需要配对，照常整节点移除。
       if (dropped.length > 0) {
-        if (removed.has(entry.node.seq) || !knownCalls.has(entry.message.toolCallId)) removed.add(entry.node.seq)
+        if (removed.has(entry.node.seq) || !pairing.callForResultSeq.has(entry.node.seq)) removed.add(entry.node.seq)
         else stubbed.push({ node: entry.node, message: entry.message })
       }
       continue
@@ -296,7 +266,10 @@ export function planWrites(
   // ACC 块不在清单里，清走它们省下的 token 单独从 tokensAfter 里扣；已被 targets 计过的不重复扣。
   let accRemovedTokens = 0
   for (const entry of view.entries) {
-    if (entry.message.role !== 'tool' || !removed.has(entry.node.seq) || !accCallIds.has(entry.message.toolCallId)) continue
+    if (entry.message.role !== 'tool' || !removed.has(entry.node.seq)) continue
+    const paired = pairing.callForResultSeq.get(entry.node.seq)
+    const isAcc = paired !== undefined ? ACC_TOOL_NAMES.has(paired.block.name) : accCallIds.has(entry.message.toolCallId)
+    if (!isAcc) continue
     for (const block of entry.blocks) {
       if (!targets.has(blockId(block.ref.seq, block.ref.part))) accRemovedTokens += block.tokens
     }
@@ -314,51 +287,78 @@ export function planWrites(
   const removedArchives: AccArchiveEntry[] = []
   const archivedSeqs: SessionSeq[] = []
   const archivedEntries: AccArchiveMeta[] = []
+  const removedArchiveSeqs = new Set<SessionSeq>()
   let archivedRawBytes = 0
   let archivedTombBytes = 0
-  if (archiveEnabled) {
-    const stubSeqs = new Set(stubbed.map(stub => stub.node.seq))
-    for (const entry of view.entries) {
-      if (entry.message.role !== 'tool' || entry.node.stub) continue
-      if (accCallIds.has(entry.message.toolCallId)) continue
-      const isStub = stubSeqs.has(entry.node.seq)
-      const isRemoved = removed.has(entry.node.seq)
-      if (!isStub && !isRemoved) continue
-      const plain = toolResultPlainText(entry.message)
-      if (plain.length < ARCHIVE_MIN_CHARS) continue
-      const rawBytes = Buffer.byteLength(plain, 'utf8')
-      const call = callMeta.get(entry.message.toolCallId)
-      const archiveEntry: AccArchiveEntry = {
-        seq: entry.node.seq,
-        toolName: call?.name ?? 'tool',
-        intent: call?.intent ?? '',
-        rawBytes,
-        brief: extractArchiveBrief(plain),
-      }
-      archivedSeqs.push(archiveEntry.seq)
-      archivedEntries.push({
-        seq: archiveEntry.seq,
-        tool: archiveEntry.toolName,
-        ...(archiveEntry.intent === '' ? {} : { intent: archiveEntry.intent }),
-        rawBytes: archiveEntry.rawBytes,
-        ...(archiveEntry.brief === '' ? {} : { brief: archiveEntry.brief }),
-      })
-      archivedRawBytes += rawBytes
+  const stubSeqs = new Set(stubbed.map(stub => stub.node.seq))
+  for (const entry of view.entries) {
+    if (entry.message.role !== 'tool' || entry.node.stub) continue
+    const paired = pairing.callForResultSeq.get(entry.node.seq)
+    const isAcc = paired !== undefined ? ACC_TOOL_NAMES.has(paired.block.name) : accCallIds.has(entry.message.toolCallId)
+    if (isAcc) continue
+    const isStub = stubSeqs.has(entry.node.seq)
+    const isRemoved = removed.has(entry.node.seq)
+    if (!isStub && !isRemoved) continue
+    const plain = toolResultPlainText(entry.message)
+    const fallbackCall = paired === undefined
+      ? undefined
+      : { name: paired.block.name, intent: extractArchiveIntent(paired.block.arguments) }
+    const ingressArchive = resolveIngressArchiveEntry(
+      fold,
+      entry.node,
+      plain,
+      fallbackCall,
+    )
+    if (ingressArchive !== null) {
+      // 历史入站归档预览被压缩时原地降级为指向原 seq 的墓碑或索引，绝不二次归档。
       if (isStub) {
-        const stubText = formatArchiveStub(archiveEntry)
-        stubTextBySeq.set(archiveEntry.seq, stubText)
-        archivedTombBytes += Buffer.byteLength(stubText, 'utf8')
-      } else if (archiveEntry.toolName !== 'read') {
-        // read 产物仍保留在 archivedEntries/archivedSeqs 供按需检索，但不占摘要里的 <acc-archives> 目录预算。
-        removedArchives.push(archiveEntry)
-        archivedTombBytes += Buffer.byteLength(formatArchiveIndexLine(archiveEntry), 'utf8')
+        stubTextBySeq.set(entry.node.seq, formatArchiveStub(ingressArchive))
+      } else if (ingressArchive.toolName !== 'read' && !removedArchiveSeqs.has(ingressArchive.seq)) {
+        removedArchives.push(ingressArchive)
+        removedArchiveSeqs.add(ingressArchive.seq)
       }
+      continue
+    }
+    if (!archiveEnabled || plain.length < ARCHIVE_MIN_CHARS) continue
+    const rawBytes = Buffer.byteLength(plain, 'utf8')
+    const archiveEntry: AccArchiveEntry = {
+      seq: entry.node.seq,
+      toolName: fallbackCall?.name ?? 'tool',
+      intent: fallbackCall?.intent ?? '',
+      rawBytes,
+      brief: extractArchiveBrief(plain),
+    }
+    archivedSeqs.push(archiveEntry.seq)
+    archivedEntries.push({
+      seq: archiveEntry.seq,
+      tool: archiveEntry.toolName,
+      ...(archiveEntry.intent === '' ? {} : { intent: archiveEntry.intent }),
+      rawBytes: archiveEntry.rawBytes,
+      ...(archiveEntry.brief === '' ? {} : { brief: archiveEntry.brief }),
+    })
+    archivedRawBytes += rawBytes
+    if (isStub) {
+      const stubText = formatArchiveStub(archiveEntry)
+      stubTextBySeq.set(archiveEntry.seq, stubText)
+      archivedTombBytes += Buffer.byteLength(stubText, 'utf8')
+    } else if (archiveEntry.toolName !== 'read' && !removedArchiveSeqs.has(archiveEntry.seq)) {
+      // read 产物仍保留在 archivedEntries/archivedSeqs 供按需检索，但不占摘要里的 <acc-archives> 目录预算。
+      removedArchives.push(archiveEntry)
+      removedArchiveSeqs.add(archiveEntry.seq)
+      archivedTombBytes += Buffer.byteLength(formatArchiveIndexLine(archiveEntry), 'utf8')
     }
   }
   let depth = 1
   const previous = view.lastSummary?.message
   if (previous !== undefined && previous.role === 'user' && previous.source.kind === 'acc-summary') depth = previous.source.depth + 1
-  const archiveSection = renderArchiveSection(removedArchives)
+  // 强压缩覆盖旧摘要时仅统计本轮未在上方列出的历史归档，避免把刚列出的入站归档重复计入 earlier。
+  const unlistedPriorCount = method === 'strong'
+    ? fold.archivedSeqs.filter(seq => !removedArchiveSeqs.has(seq)).length
+    : 0
+  const priorArchive: PriorArchiveSummary | undefined = unlistedPriorCount > 0
+    ? { priorCount: unlistedPriorCount, totalCount: new Set([...fold.archivedSeqs, ...archivedSeqs]).size }
+    : undefined
+  const archiveSection = renderArchiveSection(removedArchives, priorArchive)
   const text = [
     `<acc-summary depth="${depth}" method="${method}" blocks="${compressedBlocks.length}" tokens="${tokens}">`,
     CHECKPOINT_PREAMBLE,
@@ -431,7 +431,7 @@ export function planWrites(
       {
         turn: rest.turn,
         step: rest.step,
-        ...(rest.error === null ? {} : { error: errorOf(rest.error) }),
+        ...(rest.error === null ? {} : { error: toolResultErrorOf(rest.error) }),
         ...(rest.meta === null ? {} : { meta: rest.meta }),
         message: deepFreeze({ ...stub.message, content: [{ type: 'text', text: stubTextBySeq.get(stub.node.seq) ?? STUB_RESULT_TEXT }] }),
       },

@@ -8,6 +8,7 @@
  */
 
 import type { ContentBlock, Message, ToolCallBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { AccParams } from './plan.ts'
 import type { AccBlockRef } from './projection.ts'
 import type { AccFoldState, AccNode } from './rebuild.ts'
@@ -87,6 +88,46 @@ function blocksOf<T extends ContentBlock['type']>(message: Message, type: T): Ex
   return message.content.filter((block): block is Extract<ContentBlock, { type: T }> => block.type === type)
 }
 
+/** 一组工具调用与结果的精确位置配对（按表面顺序一对一 FIFO 绑定，支持跨步复用相同 `callId`）。 */
+export interface AccToolPairing {
+  /** 每个具体 `tool-call` 块对象对应的结果条目。 */
+  readonly resultForCall: ReadonlyMap<ToolCallBlock, AccEntry>
+  /** 每个 `tool` 结果节点（按唯一 `node.seq`）对应的调用方条目与 `tool-call` 块。 */
+  readonly callForResultSeq: ReadonlyMap<SessionSeq, { readonly caller: AccEntry; readonly block: ToolCallBlock }>
+}
+
+/**
+ * 按表面时间顺序把每条 `tool` 结果绑定到其之前最近一条尚未配对的同 `callId` 调用块。
+ * @param entries - 表面上按模型可见顺序排列的条目列表。
+ * @returns 调用块与结果节点 seq 之间的双向精确配对表。
+ */
+export function pairToolEntries(entries: readonly AccEntry[]): AccToolPairing {
+  const pendingByCallId = new Map<string, Array<{ caller: AccEntry; block: ToolCallBlock }>>()
+  const resultForCall = new Map<ToolCallBlock, AccEntry>()
+  const callForResultSeq = new Map<SessionSeq, { readonly caller: AccEntry; readonly block: ToolCallBlock }>()
+  for (const entry of entries) {
+    if (entry.message.role === 'assistant') {
+      for (const block of entry.message.content) {
+        if (block.type !== 'tool-call') continue
+        let queue = pendingByCallId.get(block.id)
+        if (queue === undefined) {
+          queue = []
+          pendingByCallId.set(block.id, queue)
+        }
+        queue.push({ caller: entry, block })
+      }
+    } else if (entry.message.role === 'tool') {
+      const queue = pendingByCallId.get(entry.message.toolCallId)
+      const matched = queue?.shift()
+      if (matched !== undefined) {
+        resultForCall.set(matched.block, entry)
+        callForResultSeq.set(entry.node.seq, matched)
+      }
+    }
+  }
+  return { resultForCall, callForResultSeq }
+}
+
 /**
  * 合成块视图：活跃块、候选、保护区与压缩区总量。
  * @param fold - 当前会话的折叠状态。
@@ -107,16 +148,11 @@ export function buildView(
     throw new Error(`acc: folded surface has ${live.length} message nodes but the session derives ${messages.length} messages`)
   }
   const accCallIds = new Set(fold.accCallIds)
-  const calls = new Map<string, { entry: Message; block: ToolCallBlock }>()
   const entries: AccEntry[] = live.map((node, index) => {
     const message = messages[index] as Message
-    if (message.role === 'assistant') {
-      for (const block of message.content) {
-        if (block.type === 'tool-call') calls.set(block.id, { entry: message, block })
-      }
-    }
     return { node, message, blocks: [], tokens: pricing.message(message), summary: message.source.kind === 'acc-summary' }
   })
+  const pairing = pairToolEntries(entries)
   const blocks: AccBlock[] = []
   for (const entry of entries) {
     const { node, message } = entry
@@ -131,13 +167,13 @@ export function buildView(
         entry.blocks.push({ ref: { seq: node.seq, part: 'text' }, number: node.base + 1, tokens: pricing.message(message, text), age: 0, intent: clip(text.map(block => block.text).join('')) })
       }
     } else if (message.role === 'tool') {
-      const call = calls.get(message.toolCallId)
+      const paired = pairing.callForResultSeq.get(node.seq)
       const tool: AccToolBlock = {
         ref: { seq: node.seq, part: 'tool' },
         number: node.base,
-        tokens: pricing.message(message) + (call === undefined ? 0 : pricing.message(call.entry, [call.block])),
+        tokens: pricing.message(message) + (paired === undefined ? 0 : pricing.message(paired.caller.message, [paired.block])),
         age: 0,
-        intent: clip(call === undefined ? messageContentText(message) : toolIntent(call.block)),
+        intent: clip(paired === undefined ? messageContentText(message) : toolIntent(paired.block)),
         callId: message.toolCallId,
       }
       entry.blocks.push(tool)
@@ -159,10 +195,11 @@ export function buildView(
   const accResultSeqs = new Set<number>()
   for (const entry of entries) {
     if (entry.message.role !== 'tool') continue
-    const call = calls.get(entry.message.toolCallId)
-    if (accCallIds.has(entry.message.toolCallId) || (call !== undefined && ACC_TOOL_NAMES.has(call.block.name))) {
-      accResultSeqs.add(entry.node.seq)
-    }
+    const paired = pairing.callForResultSeq.get(entry.node.seq)
+    const isAcc = paired !== undefined
+      ? ACC_TOOL_NAMES.has(paired.block.name)
+      : accCallIds.has(entry.message.toolCallId)
+    if (isAcc) accResultSeqs.add(entry.node.seq)
   }
   const candidates = entries.flatMap((entry, index) => {
     // 残桩结果只剩一行占位，再压没有收益。

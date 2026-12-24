@@ -44,8 +44,8 @@ export interface TurnSpec {
   prompt?: string
   reasoning?: string
   text?: string
-  /** 工具调用：名称、结果文本与可选参数 JSON。 */
-  tools?: ReadonlyArray<readonly [name: string, result: string, args?: string]>
+  /** 工具调用：名称、结果文本与可选参数 JSON、可选固定 callId。 */
+  tools?: ReadonlyArray<readonly [name: string, result: string, args?: string, callId?: string]>
   /** assistant 消息实报的 prompt token。 */
   usage?: number
 }
@@ -122,9 +122,9 @@ export function writeTurn(session: Session, turn: number, spec: TurnSpec = {}): 
     seqs.user = session.append('user/message', userMessage(spec.prompt), { surfaceOp: 'append' }).seq
   }
   session.append('step/start', { turn, step: 1 })
-  const calls = (spec.tools ?? []).map(([name, , args], index) => ({
+  const calls = (spec.tools ?? []).map(([name, , args, callId], index) => ({
     type: 'tool-call' as const,
-    id: brandString<ToolCallId>(`call-${turn}-${index}`),
+    id: brandString<ToolCallId>(callId ?? `call-${turn}-${index}`),
     name,
     arguments: args ?? '{}',
   }))

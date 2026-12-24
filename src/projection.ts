@@ -165,9 +165,42 @@ export const accCompressDataSchema: z.ZodType<AccCompressData> = z.object({
 
 export const ACC_COMPRESS_RECORD_TYPE = 'plugin:active-compression/compress' as const
 
+/** Plugin record type for oversized tool outputs replaced with an ingress preview before the next model request. */
+export const ACC_INGRESS_ARCHIVE_RECORD_TYPE = 'plugin:active-compression/ingress-archive' as const
+
+/** Metadata for one oversized `tool/result` replaced with an ingress preview before its first model request. */
+export interface AccIngressArchiveData {
+  /** Original full `tool/result` event seq retained verbatim in the append-only session log. */
+  origSeq: SessionSeq
+  /** Executed tool name. */
+  tool: string
+  /** Compact call intent (description/command/url/pattern/path). */
+  intent?: string | undefined
+  /** Original UTF-8 byte length of the full text output. */
+  rawBytes: number
+  /** Compact one-line summary of the output. */
+  brief?: string | undefined
+  /** Estimated tokens before ingress offloading. */
+  originalTokens: number
+  /** Estimated tokens of the replacement preview. */
+  previewTokens: number
+}
+
+/** Runtime validation of a durable {@link AccIngressArchiveData} read back from a log. */
+export const accIngressArchiveDataSchema: z.ZodType<AccIngressArchiveData> = z.object({
+  origSeq: seqSchema,
+  tool: z.string(),
+  intent: z.string().optional(),
+  rawBytes: z.number().int().nonnegative(),
+  brief: z.string().optional(),
+  originalTokens: z.number().int().nonnegative(),
+  previewTokens: z.number().int().nonnegative(),
+}).strict()
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
     [ACC_COMPRESS_RECORD_TYPE]: AccCompressData
+    [ACC_INGRESS_ARCHIVE_RECORD_TYPE]: AccIngressArchiveData
   }
 }
 

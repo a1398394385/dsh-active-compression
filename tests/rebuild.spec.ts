@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createDeveloperMessage, createSystemMessage, createUserMessage, type DeveloperMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
-import { ACC_COMPRESS_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
+import { ACC_COMPRESS_RECORD_TYPE, ACC_INGRESS_ARCHIVE_RECORD_TYPE, type AccCompressData } from '../src/projection.ts'
 import { accFoldProjectionDefinition, type AccFoldState } from '../src/rebuild.ts'
 import { createSession, foldOf, must, userMessage, writeSystem, writeTurn } from './support.ts'
 
@@ -48,7 +48,7 @@ function fold(events: readonly SessionEvent[]): AccFoldState {
 
 describe('acc fold projection', () => {
   it('starts empty and assigns short-number slots in surface order', () => {
-    expect(init()).toEqual({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [], archivedEntries: [] })
+    expect(init()).toEqual({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [], archivedEntries: [], ingressArchiveOrigSeqs: [] })
     const session = createSession('slots')
     writeSystem(session)
     writeTurn(session, 1, { prompt: 'hi', reasoning: 'think', text: 'answer', tools: [['read', 'ok']] })
@@ -246,5 +246,37 @@ describe('acc fold projection: write groups', () => {
       ['user', session.surface.nodes[4], 2, 1, false],
       ['assistant', session.surface.nodes[5], 2, 1, false],
     ])
+  })
+
+  it('tracks ingressArchiveSeq on preview nodes and round-trips through stateSchema', () => {
+    expect(accFoldProjectionDefinition.stateVersion).toBe(11)
+    const session = createSession('ingress-node-ptr')
+    writeSystem(session)
+    const t1 = writeTurn(session, 1, { prompt: 'run', tools: [['bash', 'raw huge output']] })
+    const origSeq = must(t1.results[0])
+    const origEvent = session.snapshotEvents().find(e => e.seq === origSeq)
+    if (origEvent?.type !== 'tool/result') throw new Error('fixture: missing tool/result')
+
+    // 先写归档声明，再提交替换；replace 节点通过 state.ingressArchiveOrigSeqs 自动继承指针。
+    appendPluginRecord(session, ACC_INGRESS_ARCHIVE_RECORD_TYPE, {
+      origSeq,
+      tool: 'bash',
+      intent: 'pnpm test',
+      rawBytes: 4096,
+      brief: 'raw huge output',
+      originalTokens: 1000,
+      previewTokens: 100,
+    })
+    const previewEvent = session.append('tool/result', {
+      ...origEvent.data,
+      message: { ...origEvent.data.message, content: [{ type: 'text', text: '[ACC ingress preview: ...]' }] },
+    }, { surfaceOp: { op: 'replace', startSeq: origSeq, endSeq: origSeq }, sourceEventSeqs: [origSeq] })
+
+    const folded = foldOf(session)
+    expect(folded.archivedSeqs).toEqual([origSeq])
+    expect(folded.ingressArchiveOrigSeqs).toEqual([origSeq])
+    expect(folded.nodes.find(n => n.seq === previewEvent.seq)?.ingressArchiveSeq).toBe(origSeq)
+    const serialized: unknown = JSON.parse(JSON.stringify(folded))
+    expect(accFoldProjectionDefinition.stateSchema.parse(serialized)).toEqual(folded)
   })
 })

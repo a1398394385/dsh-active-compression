@@ -12,7 +12,13 @@
 import { z } from 'zod'
 import { SessionSeq, isSurfaceEvent, type SurfaceEvent, type SurfaceOp } from '@deepseek-ai/dsh-session'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
-import { ACC_COMPRESS_RECORD_TYPE, accCompressDataSchema, type AccArchiveMeta } from './projection.ts'
+import {
+  ACC_COMPRESS_RECORD_TYPE,
+  ACC_INGRESS_ARCHIVE_RECORD_TYPE,
+  accCompressDataSchema,
+  accIngressArchiveDataSchema,
+  type AccArchiveMeta,
+} from './projection.ts'
 import { ACC_TOOL_NAMES } from './blocks.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -32,6 +38,16 @@ const resultSchema = z.object({
 /** 工具结果事件载荷里除消息以外的部分；事件里缺席的可选字段在这里是 `null`。 */
 export type ToolResultRest = z.infer<typeof resultSchema>
 
+/**
+ * 把折叠状态里记录的 `tool/result` 错误信息还原为事件载荷形态（`null` reason 省略）。
+ * @param error - 折叠状态里的失败信息。
+ * @returns `tool/result` 事件载荷的 `error` 字段。
+ */
+export function toolResultErrorOf(error: NonNullable<ToolResultRest['error']>): { name: string; code: string; reason?: string } {
+  const { reason, ...rest } = error
+  return { ...rest, ...(reason === null ? {} : { reason }) }
+}
+
 /** surface 上一个节点的折叠事实。 */
 export interface AccNode {
   /** 节点事件的 seq。 */
@@ -50,6 +66,8 @@ export interface AccNode {
   role: AccNodeRole
   /** 是否是被压工具对留下的残桩结果：持有短号位，但不再是候选。 */
   stub: boolean
+  /** 若本节点是由入站截流替换生成的预览 `tool/result`，记录其原始完整 `tool/result` 的事件 seq；否则为 `null`。 */
+  ingressArchiveSeq: SessionSeq | null
   /**
    * `tool/result` 事件载荷里除消息以外的部分，其它节点为 `null`。surface 只允许工具结果的
    * 替换改内容，残桩替换必须把其余字段原样带回，而新代码不能同步读历史事件，所以在这里记下。
@@ -77,6 +95,8 @@ export interface AccFoldState {
   archivedSeqs: SessionSeq[]
   /** 已归档工具结果的轻量索引元数据（供目录与 BM25 元信息加权）。 */
   archivedEntries: AccArchiveMeta[]
+  /** 已通过入站归档声明登记的原始 `tool/result` 事件 seq 列表；对应的非残桩 `replace` 替换节点自动继承 `ingressArchiveSeq`。 */
+  ingressArchiveOrigSeqs: SessionSeq[]
 }
 
 const nodeSchema = z.object({
@@ -88,6 +108,7 @@ const nodeSchema = z.object({
   empty: z.boolean(),
   role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']),
   stub: z.boolean(),
+  ingressArchiveSeq: z.number().int().nonnegative().transform(SessionSeq).nullable(),
   result: resultSchema.nullable(),
 }).strict()
 
@@ -107,13 +128,14 @@ const foldStateSchema = z.object({
     rawBytes: z.number().int().nonnegative(),
     brief: z.string().optional(),
   }).strict()),
+  ingressArchiveOrigSeqs: z.array(z.number().int().nonnegative().transform(SessionSeq)),
 }).strict()
 
 /** 不产生可压缩块的 user 消息来源：ACC 摘要、ACC 提示与原生压缩的检查点。 */
 const NON_BLOCK_USER_SOURCES: ReadonlySet<string> = new Set(['acc-summary', 'acc-hint', 'compact-checkpoint'])
 
 /** 节点里由事件本身决定的事实；turn、step 与残桩标记由节点所在位置决定。 */
-type NodeFacts = Omit<AccNode, 'turn' | 'step' | 'stub' | 'result'> & { result?: ToolResultRest }
+type NodeFacts = Omit<AccNode, 'turn' | 'step' | 'stub' | 'ingressArchiveSeq' | 'result'> & { result?: ToolResultRest }
 
 /**
  * 为一个进入 surface 的事件计算由事件本身决定的节点事实。短号位从 `base` 起连续分配：
@@ -179,12 +201,20 @@ function foldNode(state: AccFoldState, event: SurfaceEvent, op: SurfaceOp, stub:
   // 工具结果以自己载荷里的 turn 与 step 为准，残桩替换必须原样带回它们。
   const place = op === 'append' ? undefined : state.nodes.find(entry => entry.seq === op.startSeq)
   const facts = nodeOf(event, state.next)
+  const ingressArchiveSeq = !stub
+    && event.type === 'tool/result'
+    && op !== 'append'
+    && op.startSeq === op.endSeq
+    && state.ingressArchiveOrigSeqs.includes(op.startSeq)
+    ? op.startSeq
+    : null
   const node: AccNode = {
     ...facts,
     result: facts.result ?? null,
     turn: facts.result?.turn ?? place?.turn ?? state.turn,
     step: facts.result?.step ?? place?.step ?? state.step,
     stub,
+    ingressArchiveSeq,
   }
   const next = state.next + node.count
   if (op === 'append') return { ...state, nodes: [...state.nodes, node], next }
@@ -209,9 +239,20 @@ function foldNode(state: AccFoldState, event: SurfaceEvent, op: SurfaceOp, stub:
  */
 export const accFoldProjectionDefinition = {
   key: 'activeCompression',
-  stateVersion: 5,
+  stateVersion: 11,
   stateSchema: foldStateSchema,
-  init: (): AccFoldState => ({ next: 1, nodes: [], turn: 0, step: 0, expect: 0, broken: false, accCallIds: [], archivedSeqs: [], archivedEntries: [] }),
+  init: (): AccFoldState => ({
+    next: 1,
+    nodes: [],
+    turn: 0,
+    step: 0,
+    expect: 0,
+    broken: false,
+    accCallIds: [],
+    archivedSeqs: [],
+    archivedEntries: [],
+    ingressArchiveOrigSeqs: [],
+  }),
   apply: (state, event) => {
     if (event.type === 'turn/start') {
       return state.turn === event.data.turn ? state : { ...state, turn: event.data.turn }
@@ -243,6 +284,32 @@ export const accFoldProjectionDefinition = {
           ...incomingEntries.filter(entry => !state.archivedEntries.some(prev => prev.seq === entry.seq)),
         ]
       return { ...state, expect: 1 + data.voidedRanges.length + data.stubbedResults.length, archivedSeqs, archivedEntries }
+    }
+    if (record?.type === ACC_INGRESS_ARCHIVE_RECORD_TYPE) {
+      if (state.broken) return state
+      if (state.expect > 0) return { ...state, expect: 0, broken: true }
+      const parsed = accIngressArchiveDataSchema.safeParse(record.data)
+      if (!parsed.success) return state
+      const data = parsed.data
+      const archivedSeqs = state.archivedSeqs.includes(data.origSeq)
+        ? state.archivedSeqs
+        : [...state.archivedSeqs, data.origSeq]
+      const archivedEntries = state.archivedEntries.some(entry => entry.seq === data.origSeq)
+        ? state.archivedEntries
+        : [
+            ...state.archivedEntries,
+            {
+              seq: data.origSeq,
+              tool: data.tool,
+              ...(data.intent === undefined ? {} : { intent: data.intent }),
+              rawBytes: data.rawBytes,
+              ...(data.brief === undefined ? {} : { brief: data.brief }),
+            },
+          ]
+      const ingressArchiveOrigSeqs = state.ingressArchiveOrigSeqs.includes(data.origSeq)
+        ? state.ingressArchiveOrigSeqs
+        : [...state.ingressArchiveOrigSeqs, data.origSeq]
+      return { ...state, archivedSeqs, archivedEntries, ingressArchiveOrigSeqs }
     }
     const summary = event.type === 'user/message' && event.data.source.kind === 'acc-summary'
     const voided = event.type === 'developer/message' && event.data.message.source.kind === 'acc-void'

@@ -67,6 +67,14 @@ export interface AccArchiveEntry {
   brief: string
 }
 
+/** 强压缩替换旧摘要时用于保活的历史归档汇总计数。 */
+export interface PriorArchiveSummary {
+  /** 本次压缩之前会话中已存在的归档条数。 */
+  readonly priorCount: number
+  /** 包含本次压缩新归档在内的会话总归档条数。 */
+  readonly totalCount: number
+}
+
 /** `recall_archived_tool` 的调用参数。 */
 export interface RecallArchiveArgs {
   /** 原始 `tool/result` 事件 seq；省略时执行目录列表或跨归档搜索。 */
@@ -193,16 +201,28 @@ export function formatArchiveIndexLine(entry: AccArchiveEntry): string {
 }
 
 /**
- * 把本轮新归档的已移除工具结果渲染为 `<acc-archives>` 段；无条目时返回空串。
- * @param entries - 本轮被整节点移除且已归档的工具结果。
+ * 把本轮新归档的已移除工具结果渲染为 `<acc-archives>` 段；强压缩覆盖旧摘要时同步保活历史归档入口。
+ * @param entries - 本轮被整节点移除且已归档的非 `read` 工具结果。
+ * @param prior - 强压缩时传入的历史归档计数；不存在历史归档或普通压缩时省略。
  * @returns XML 索引段文本，或空串。
  */
-export function renderArchiveSection(entries: readonly AccArchiveEntry[]): string {
-  if (entries.length === 0) return ''
+export function renderArchiveSection(entries: readonly AccArchiveEntry[], prior?: PriorArchiveSummary): string {
+  const priorCount = prior !== undefined && prior.priorCount > 0 ? prior.priorCount : 0
+  if (entries.length === 0 && priorCount === 0) return ''
+  if (entries.length === 0 && prior !== undefined && priorCount > 0) {
+    return [
+      '<acc-archives>',
+      `Earlier archived tool results remain available (total=${prior.totalCount}; call recall_archived_tool({}) to list or recall_archived_tool({queries:[...]}) to search).`,
+      '</acc-archives>',
+    ].join('\n')
+  }
   return [
     '<acc-archives>',
     'Archived tool results folded above (recall_archived_tool: {} list, {queries:[...]} search, {seq, offset, limit} read):',
     ...entries.map(formatArchiveIndexLine),
+    ...(prior !== undefined && priorCount > 0
+      ? [`Earlier archived tool results also remain available (${priorCount} earlier, ${prior.totalCount} total; call recall_archived_tool({}) or {queries:[...]}).`]
+      : []),
     '</acc-archives>',
   ].join('\n')
 }
@@ -492,7 +512,7 @@ async function searchWithinArchivedTool(
   }
   const loaded = await loadArchiveText(session, SessionSeq(seq))
   if (loaded === null) {
-    throw new AccCompactionError(`Session event seq=${seq} is unavailable or is not a tool/result.`, 'ACC_ARCHIVE_NOT_FOUND')
+    throw new AccCompactionError(`Session event seq=${seq} is unavailable or is not a valid archived tool result.`, 'ACC_ARCHIVE_NOT_FOUND')
   }
   const queryTerms = buildQueryTerms(queries)
   const snippets = extractMatchSnippets(loaded.text, queries, queryTerms, ARCHIVE_SEARCH_WITHIN_MAX_SNIPPETS)
@@ -531,7 +551,7 @@ export async function readArchivedTool(
   const loaded = await loadArchiveText(session, SessionSeq(seq))
   if (loaded === null) {
     throw new AccCompactionError(
-      `Session event seq=${seq} is unavailable or is not a tool/result.`,
+      `Session event seq=${seq} is unavailable or is not a valid archived tool result.`,
       'ACC_ARCHIVE_NOT_FOUND',
     )
   }
@@ -553,6 +573,10 @@ export async function readArchivedTool(
  * - `{ queries }`：跨全部归档执行纯内存 BM25 + 字符 2-gram 检索；
  * - `{ seq, queries }`：在单条归档内定位匹配片段与偏移；
  * - `{ seq, offset?, limit? }`：按字符切片无损精读。
+ * @param session - 当前会话。
+ * @param fold - 当前会话折叠状态。
+ * @param args - 调用参数。
+ * @returns 目录、命中片段或原文切片。
  */
 export async function recallArchivedTool(
   session: Session,
