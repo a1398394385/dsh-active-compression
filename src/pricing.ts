@@ -561,6 +561,12 @@ function selectContextTier(tiers: readonly PricingContextTier[], contextTokens: 
   return best
 }
 
+function matchTimeRule(model: PricingModelEntry, seconds: number): PricingTimeRule | undefined {
+  return model.timeRules.find(
+    rule => (rule.startTime !== 0 || rule.endTime !== 0) && seconds >= rule.startTime && seconds <= rule.endTime,
+  )
+}
+
 /**
  * 按三层互斥规则计算一个模型的最终四维单价（`timeRules` → `contextTiers` → `dailySlots`）。
  * 命中阶梯或时间规则时，峰谷槽仅查看该节点自身挂载的 `dailySlots`，绝不回退继承根峰谷。
@@ -577,9 +583,7 @@ export function resolveModelRates(
   contextTokens: number,
 ): ModelPricingRates {
   const seconds = Math.floor(timeMs / 1000)
-  const timeRule = model.timeRules.find(
-    rule => (rule.startTime !== 0 || rule.endTime !== 0) && seconds >= rule.startTime && seconds <= rule.endTime,
-  )
+  const timeRule = matchTimeRule(model, seconds)
   const tiers = timeRule === undefined ? model.contextTiers : timeRule.contextTiers
   const tier = selectContextTier(tiers, contextTokens)
   const activeNode = tier !== undefined
@@ -677,17 +681,19 @@ export function createPricingLookup(
     return finalId
   }
 
+  const findModel = (modelName: string): PricingModelEntry | undefined => {
+    const id = resolveModelId(modelName)
+    return id === undefined ? undefined : byModelId.get(id)
+  }
+
   return {
     version: table.version,
     updatedAt: table.updatedAt,
     usdExchangeRate: table.usdExchangeRate,
     resolveModelId,
     rateFor(modelName: string, timeMs: number, contextTokens: number): ModelPricingRates | undefined {
-      const id = resolveModelId(modelName)
-      if (id === undefined) return undefined
-      const model = byModelId.get(id)
-      if (model === undefined) return undefined
-      return resolveModelRates(model, table.calendars, timeMs, contextTokens)
+      const model = findModel(modelName)
+      return model === undefined ? undefined : resolveModelRates(model, table.calendars, timeMs, contextTokens)
     },
   }
 }

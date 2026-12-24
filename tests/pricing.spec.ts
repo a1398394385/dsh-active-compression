@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -202,6 +202,7 @@ describe('pricing engine (model-price-table)', () => {
     expect(costOfTokens({ input: 100_000, output: 10_000, cacheRead: 500_000, cacheWrite: 200_000 }, fallbackRate))
       .toBeCloseTo((100_000 * 5 + 10_000 * 15 + 500_000 * 5 + 200_000 * 5) / 1_000_000, 8)
   })
+
 })
 
 describe('AccPricingStore', () => {
@@ -247,9 +248,9 @@ describe('AccPricingStore', () => {
     expect(updated.version).toBe(160)
     expect(updated.usdExchangeRate).toBe(7)
 
-    // Invalid cloud payload keeps existing valid own cache intact.
+    // Invalid cloud payload fails this sync (false) while keeping existing valid own cache intact.
     fetchMock.mockResolvedValueOnce(new Response('not-json', { status: 200 }))
-    expect(await store.syncNow()).toBe(true)
+    expect(await store.syncNow()).toBe(false)
     expect((await store.readPricing()).version).toBe(160)
     store.dispose()
   })
@@ -257,5 +258,172 @@ describe('AccPricingStore', () => {
   it('validates against real upstream pricing.ccsa.json when present locally without error', async () => {
     const table = parseCloudPricing(SAMPLE_FEED)
     expect(table?.models.length).toBe(4)
+  })
+
+  it('warms up local cache into memory via warmUp() even when network sync is disabled and exposes peekLookup()', async () => {
+    const home = await makeTempDir()
+    const ownDir = join(home, 'cache', 'active-compression')
+    await mkdir(ownDir, { recursive: true })
+    await writeFile(join(ownDir, PRICING_CACHE_FILENAME), JSON.stringify(SAMPLE_FEED))
+
+    const store = new AccPricingStore({
+      dshHome: home,
+      getSource: () => ({ pricingRegion: 'domestic' }),
+      disableNetworkSync: true,
+    })
+    expect(store.peekLookup()).toBeUndefined()
+    store.warmUp()
+    await vi.waitFor(() => {
+      expect(store.peekLookup()?.resolveModelId('deepseek-flash')).toBe('deepseek-v4.1-flash')
+    })
+    store.dispose()
+  })
+
+  it('refreshes peekLookup() after stale background sync without calling readPricing() again and clears inflightSync for later syncs', async () => {
+    const home = await makeTempDir()
+    const ownDir = join(home, 'cache', 'active-compression')
+    await mkdir(ownDir, { recursive: true })
+    const ownPath = join(ownDir, PRICING_CACHE_FILENAME)
+    await writeFile(ownPath, JSON.stringify(SAMPLE_FEED))
+    const staleDate = new Date(Date.now() - 8 * 3_600_000)
+    await utimes(ownPath, staleDate, staleDate)
+
+    const v2Feed = {
+      ...SAMPLE_FEED,
+      version: 200,
+      models: SAMPLE_FEED.models.map(model =>
+        model.modelId === 'deepseek-v4.1-flash'
+          ? { ...model, inputCostPerMillion: 9, cacheReadCostPerMillion: 0.9 }
+          : model),
+    }
+    const v3Feed = {
+      ...SAMPLE_FEED,
+      version: 201,
+      models: SAMPLE_FEED.models.map(model =>
+        model.modelId === 'deepseek-v4.1-flash'
+          ? { ...model, inputCostPerMillion: 12, cacheReadCostPerMillion: 1.2 }
+          : model),
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(v2Feed), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(v3Feed), { status: 200 }))
+
+    const store = new AccPricingStore({
+      dshHome: home,
+      getSource: () => ({ pricingRegion: 'domestic' }),
+      fetchImpl: fetchMock,
+    })
+
+    // 1. warmUp() loads stale v1 into memory immediately, then background-syncs v2 into peekLookup() without another readPricing().
+    store.warmUp()
+    await vi.waitFor(() => {
+      const rate = store.peekLookup()?.rateFor('deepseek-flash', Date.UTC(2026, 11, 17, 14, 0), 1_000)
+      expect(rate?.inputPerMillion).toBe(9)
+    })
+    expect(store.peekLookup()?.version).toBe(200)
+
+    // 2. Subsequent syncNow() is not stuck behind a stale inflightSync reference and updates peekLookup() to v3.
+    expect(await store.syncNow()).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(store.peekLookup()?.version).toBe(201)
+    expect(store.peekLookup()?.rateFor('deepseek-flash', Date.UTC(2026, 11, 17, 14, 0), 1_000)?.inputPerMillion).toBe(12)
+
+    store.dispose()
+    // After dispose, readPricing must not mutate or report a lookup.
+    expect((await store.readPricing()).available).toBe(false)
+  })
+
+  it('prevents a stale readPricing() from overwriting a newer syncNow() publication via publishEpoch', async () => {
+    const home = await makeTempDir()
+    const ownDir = join(home, 'cache', 'active-compression')
+    await mkdir(ownDir, { recursive: true })
+    await writeFile(join(ownDir, PRICING_CACHE_FILENAME), JSON.stringify(SAMPLE_FEED))
+
+    const v2Feed = {
+      ...SAMPLE_FEED,
+      version: 222,
+      models: SAMPLE_FEED.models.map(model =>
+        model.modelId === 'deepseek-v4.1-flash'
+          ? { ...model, inputCostPerMillion: 7, cacheReadCostPerMillion: 0.7 }
+          : model),
+    }
+    const store = new AccPricingStore({
+      dshHome: home,
+      getSource: () => ({ pricingRegion: 'domestic' }),
+      fetchImpl: (async () => new Response(JSON.stringify(v2Feed), { status: 200 })) as typeof fetch,
+    })
+
+    // First readPricing pauses during readAssociations() after reading v1 from disk.
+    let releaseStaleAssoc!: () => void
+    const assocGate = new Promise<void>((resolve) => { releaseStaleAssoc = resolve })
+    let pausedOnce = false
+    const origReadAssoc = Reflect.get(AccPricingStore.prototype, 'readAssociations') as () => Promise<{ items: unknown[]; key: string }>
+    const assocSpy = vi.spyOn(store, 'readAssociations' as never).mockImplementation(async function (this: AccPricingStore) {
+      const res = await origReadAssoc.call(this)
+      if (!pausedOnce) {
+        pausedOnce = true
+        await assocGate
+      }
+      return res
+    } as never)
+
+    const staleRead = store.readPricing()
+    await vi.waitFor(() => { expect(pausedOnce).toBe(true) })
+
+    // While staleRead is paused holding v1, syncNow() completes and publishes v2.
+    expect(await store.syncNow()).toBe(true)
+    expect(store.peekLookup()?.version).toBe(222)
+
+    // Release staleRead: publishEpoch mismatch prevents overwriting v2 back to v1.
+    releaseStaleAssoc()
+    const staleResult = await staleRead
+    expect(staleResult.version).toBe(222)
+    expect(store.peekLookup()?.version).toBe(222)
+    expect(store.peekLookup()?.rateFor('deepseek-flash', Date.UTC(2026, 11, 17, 14, 0), 1_000)?.inputPerMillion).toBe(7)
+
+    assocSpy.mockRestore()
+    store.dispose()
+  })
+
+  it('shares real failure/success results across concurrent syncNow() calls and suppresses publish on dispose', async () => {
+    const home = await makeTempDir()
+    let releaseFetch!: (resp: Response) => void
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise((resolve) => { releaseFetch = resolve }))
+
+    const store = new AccPricingStore({
+      dshHome: home,
+      getSource: () => ({ pricingRegion: 'domestic' }),
+      fetchImpl: fetchMock,
+    })
+
+    // 1. Concurrent failure shares false across both callers with a single fetch.
+    const failA = store.syncNow()
+    const failB = store.syncNow()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    releaseFetch(new Response('not-json', { status: 200 }))
+    expect(await Promise.all([failA, failB])).toEqual([false, false])
+
+    // 2. Concurrent success shares true across both callers with a single fetch.
+    const okA = store.syncNow()
+    const okB = store.syncNow()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    releaseFetch(new Response(JSON.stringify({ ...SAMPLE_FEED, version: 300 }), { status: 200 }))
+    expect(await Promise.all([okA, okB])).toEqual([true, true])
+    expect(store.peekLookup()?.version).toBe(300)
+    store.dispose()
+
+    // 3. Disposing while syncNow() is in-flight prevents publishing a lookup.
+    const home2 = await makeTempDir()
+    let releaseInflight!: (resp: Response) => void
+    const store2 = new AccPricingStore({
+      dshHome: home2,
+      getSource: () => ({ pricingRegion: 'domestic' }),
+      fetchImpl: (() => new Promise((resolve) => { releaseInflight = resolve })) as typeof fetch,
+    })
+    const pending = store2.syncNow()
+    store2.dispose()
+    releaseInflight(new Response(JSON.stringify({ ...SAMPLE_FEED, version: 301 }), { status: 200 }))
+    expect(await pending).toBe(false)
+    expect(store2.peekLookup()).toBeUndefined()
   })
 })

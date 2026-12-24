@@ -32,6 +32,8 @@
     "src/css-modules.d.ts",
     "src/types.ts",
     "src/summary.ts",
-    "src/plan.ts"
+    "src/plan.ts",
+    "src/economics.ts",
+    "src/pricing.ts"
   ]
 }

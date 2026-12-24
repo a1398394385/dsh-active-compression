@@ -8,6 +8,7 @@
  * @module
  */
 
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -135,7 +136,8 @@ export class AccPricingStore {
   private assocCache: ParsedFileCache<ManualModelAssociation[]> | null = null
   private cachedLookup: { table: CloudPricingTable; assocKey: string; lookup: PricingLookup } | null = null
 
-  private inflightSync: Promise<void> | null = null
+  private inflightSync: Promise<boolean> | null = null
+  private publishEpoch = 0
   private lastSyncUrl: string | null = null
   private lastAttemptAt = 0
 
@@ -151,10 +153,15 @@ export class AccPricingStore {
     this.disableNetworkSync = options.disableNetworkSync ?? false
   }
 
-  /** 启动后台预热同步（不阻塞插件挂载）。 */
+  /** 启动后台预热（先加载本地缓存入内存，再按需联网刷新；绝不阻塞插件挂载）。 */
   warmUp(): void {
-    if (this.disableNetworkSync || this.lifetime.signal.aborted) return
-    void this.syncNow().catch(() => undefined)
+    if (this.lifetime.signal.aborted) return
+    void this.readPricing().catch(() => undefined)
+  }
+
+  /** 同步读取当前已加载到内存的定价查询器；尚未暖机完成时返回 undefined，绝不阻塞主流程。 */
+  peekLookup(): PricingLookup | undefined {
+    return this.cachedLookup?.lookup
   }
 
   /** 释放资源并取消在途网络同步请求。 */
@@ -213,11 +220,10 @@ export class AccPricingStore {
     if (this.disableNetworkSync || this.lifetime.signal.aborted || signal?.aborted) return false
     const targetUrl = resolvePricingUrl(this.getSource())
     if (this.inflightSync !== null) {
-      await this.inflightSync
-      return this.tableCache?.value !== null
+      return await this.inflightSync
     }
 
-    const task = (async () => {
+    const task = (async (): Promise<boolean> => {
       this.lastAttemptAt = Date.now()
       this.lastSyncUrl = targetUrl
       const combined = AbortSignal.any([
@@ -232,31 +238,41 @@ export class AccPricingStore {
       const table = parseCloudPricing(JSON.parse(text))
       if (table === null) throw new Error('pricing feed failed RMB/schema validation')
 
-      const tmp = `${this.ownCachePath}.${process.pid}.tmp`
+      const tmp = `${this.ownCachePath}.${process.pid}.${randomUUID()}.tmp`
       await mkdir(dirname(this.ownCachePath), { recursive: true })
       try {
         await writeFile(tmp, text.endsWith('\n') ? text : `${text}\n`, 'utf8')
-        if (this.lifetime.signal.aborted) return
+        if (this.lifetime.signal.aborted) return false
         await rename(tmp, this.ownCachePath)
       } finally {
         await unlink(tmp).catch(() => undefined)
       }
-      // 刷新缓存引用，确保下一次读取立即拿到新版文件。
+      // 刷新文件缓存并在发布新查询器前递增单调纪元，防止并发旧 readPricing 盖回旧版本。
       this.tableCache = null
+      if (this.lifetime.signal.aborted) return false
+      const assoc = await this.readAssociations()
+      if (this.lifetime.signal.aborted) return false
+      this.publishEpoch += 1
+      this.cachedLookup = {
+        table,
+        assocKey: assoc.key,
+        lookup: createPricingLookup(table, assoc.items),
+      }
+      return true
     })()
 
-    this.inflightSync = task.catch((error: unknown) => {
+    const wrapped: Promise<boolean> = task.catch((error: unknown) => {
       if (!this.lifetime.signal.aborted && !signal?.aborted) {
         const reason = error instanceof Error ? error.message : String(error)
         this.logger?.warn(`active-compression: cloud pricing sync skipped (${targetUrl}): ${reason}`)
       }
+      return false
     }).finally(() => {
-      if (this.inflightSync === task) this.inflightSync = null
+      if (this.inflightSync === wrapped) this.inflightSync = null
     })
+    this.inflightSync = wrapped
 
-    await this.inflightSync
-    const own = await this.readTableFrom(this.ownCachePath)
-    return own.table !== null
+    return await wrapped
   }
 
   /**
@@ -265,6 +281,7 @@ export class AccPricingStore {
    * - 若全无本地缓存且允许联网，首次等待一次同步后再返回。
    */
   async readPricing(signal?: AbortSignal): Promise<PricingSnapshotState> {
+    const startEpoch = this.publishEpoch
     const targetUrl = resolvePricingUrl(this.getSource())
     const own = await this.readTableFrom(this.ownCachePath)
     let activeTable = own.table
@@ -297,7 +314,7 @@ export class AccPricingStore {
       }
     }
 
-    if (activeTable === null) {
+    if (activeTable === null || this.lifetime.signal.aborted) {
       return {
         lookup: undefined,
         available: false,
@@ -307,6 +324,22 @@ export class AccPricingStore {
     }
 
     const assoc = await this.readAssociations()
+    if (this.lifetime.signal.aborted) {
+      return {
+        lookup: undefined,
+        available: false,
+        version: undefined,
+        usdExchangeRate: undefined,
+      }
+    }
+    if (this.publishEpoch !== startEpoch && this.cachedLookup !== null) {
+      return {
+        lookup: this.cachedLookup.lookup,
+        available: true,
+        version: this.cachedLookup.table.version,
+        usdExchangeRate: this.cachedLookup.table.usdExchangeRate,
+      }
+    }
     if (
       this.cachedLookup === null
       || this.cachedLookup.table !== activeTable
