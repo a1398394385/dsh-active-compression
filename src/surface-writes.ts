@@ -182,7 +182,11 @@ export function planWrites(
 
   // 第一遍决定哪些调用方整条移除：删完只剩工具调用，且这些调用回答的结果全部离开 surface。
   // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩。
+  const protectedSeqs = new Set(
+    view.entries.filter((_, index) => view.protectedIndices.has(index)).map(entry => entry.node.seq),
+  )
   const callersToRemove = new Set<SessionSeq>()
+  const deferredStubCallerIndices: number[] = []
   for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'assistant') continue
     // with-tools 下推理块不进清单，只有整组工具调用都能离开时才随它们一起回收；保护区内的条目除外。
@@ -194,14 +198,34 @@ export function planWrites(
     const dropText = entry.blocks.some(block => block.ref.part === 'text' && targets.has(blockId(block.ref.seq, 'text')))
     const rest = remainingBlocks(entry.message, dropReasoning, dropText)
       .filter(block => block.type !== 'tool-call' || !accCallsToDrop.has(block))
+    if (!rest.every(block => block.type === 'tool-call')) continue
+    let hasStubResult = false
+    let hasLiveTargetedResult = false
     const resultsLeave = rest.every((block) => {
       if (block.type !== 'tool-call') return true
       const result = pairing.resultForCall.get(block)
       // 结果尚未落盘的调用（例如正在执行的 compress_context）不能当成“结果已经离开”。
       if (result === undefined) return false
-      return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      // 旧残桩不进候选清单，无法通过 targets 命中；在本次清理范围内且残桩与调用方都不在保护尾时，
+      // 允许随整组一起离开，避免全残桩调用壳永久滞留。
+      if (result.node.stub) {
+        hasStubResult = true
+        return inAccCleanupScope(index)
+          && !protectedSeqs.has(result.node.seq)
+          && !protectedSeqs.has(entry.node.seq)
+      }
+      const leaves = result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
+      if (leaves) hasLiveTargetedResult = true
+      return leaves
     })
-    if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
+    if (!resultsLeave) continue
+    // 普通压缩下，没有任何本轮被压块的纯旧残桩组暂缓到前缀边界确定后再决定是否清理，
+    // 避免跨越保留业务块提前截断左侧 KV 缓存前缀；强压或同组已有被压块则立即整组移除。
+    if (!strong && hasStubResult && !hasLiveTargetedResult && !dropReasoning && !dropText) {
+      deferredStubCallerIndices.push(index)
+      continue
+    }
+    callersToRemove.add(entry.node.seq)
   }
   // 没有调用方的 ACC 孤儿结果（源视图配对缺口）在可清理范围内照常清走。
   const accResultSeqsToRemove = new Set<SessionSeq>()
@@ -218,12 +242,17 @@ export function planWrites(
   const compressedBlocks: AccBlock[] = []
   const supersedes: SessionSeq[] = []
   let supersededTokens = 0
+  let firstPrimaryMutationIndex = -1
+  const markPrimaryMutation = (index: number): void => {
+    if (firstPrimaryMutationIndex === -1) firstPrimaryMutationIndex = index
+  }
   for (const [index, entry] of view.entries.entries()) {
     const dropped = entry.blocks.filter(block => targets.has(blockId(block.ref.seq, block.ref.part)))
     compressedBlocks.push(...dropped)
     const inFrozen = strong && index <= view.zoneEdge
     if (entry.message.role === 'assistant') {
       if (callersToRemove.has(entry.node.seq)) {
+        markPrimaryMutation(index)
         removed.add(entry.node.seq)
         for (const block of entry.message.content) {
           if (block.type === 'tool-call') {
@@ -232,6 +261,7 @@ export function planWrites(
           }
         }
       } else if (dropped.length > 0) {
+        markPrimaryMutation(index)
         rewrites.push({
           seq: entry.node.seq,
           dropReasoning: dropped.some(block => block.ref.part === 'reasoning'),
@@ -248,6 +278,7 @@ export function planWrites(
       // 调用方留下的结果不置空，换成残桩，调用与结果仍然成对；没有调用方的结果
       // （源视图里的配对缺口）没有调用需要配对，照常整节点移除。
       if (dropped.length > 0) {
+        markPrimaryMutation(index)
         if (removed.has(entry.node.seq) || !pairing.callForResultSeq.has(entry.node.seq)) removed.add(entry.node.seq)
         else stubbed.push({ node: entry.node, message: entry.message })
       }
@@ -255,12 +286,51 @@ export function planWrites(
     }
     // 冻结区里不持有块的节点（旧摘要、提示、原生检查点）整节点移除；system 节点不动。
     if (dropped.length > 0 || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
+      if (dropped.length > 0) markPrimaryMutation(index)
       removed.add(entry.node.seq)
       if (entry.summary) {
         supersedes.push(entry.node.seq)
         supersededTokens += entry.tokens
       }
     }
+  }
+
+  // 判定普通压缩清理某个活跃区无块提示或纯残桩壳时，是否会跨越后续被保留的业务节点而破坏前缀 KV 缓存。
+  const canCleanWithoutBreakingPrefix = (candidateIndex: number): boolean => {
+    if (strong) return true
+    if (!inAccCleanupScope(candidateIndex)) return false
+    if (firstPrimaryMutationIndex === -1 || candidateIndex >= firstPrimaryMutationIndex) return true
+    for (let cursor = candidateIndex + 1; cursor < firstPrimaryMutationIndex; cursor++) {
+      const between = view.entries[cursor]
+      if (between === undefined || removed.has(between.node.seq)) continue
+      if (between.message.source.kind === 'acc-hint') continue
+      if (between.message.role === 'tool' && between.node.stub) continue
+      // 存在被保留的业务节点夹在中间：跳过清理，留给后续强压，确保左侧前缀缓存不断裂。
+      return false
+    }
+    return true
+  }
+
+  // 倒序清理不破坏前缀缓存的纯旧残桩调用组（包含其配对残桩结果），保证相邻多个纯残桩组可连续回收。
+  for (let i = deferredStubCallerIndices.length - 1; i >= 0; i--) {
+    const callerIndex = deferredStubCallerIndices[i]!
+    if (!canCleanWithoutBreakingPrefix(callerIndex)) continue
+    const callerEntry = view.entries[callerIndex]
+    if (callerEntry === undefined) continue
+    removed.add(callerEntry.node.seq)
+    for (const block of callerEntry.message.content) {
+      if (block.type !== 'tool-call') continue
+      const result = pairing.resultForCall.get(block)
+      if (result !== undefined) removed.add(result.node.seq)
+    }
+  }
+
+  // acc-hint 描述的是压缩前的上下文读数/清单/强压指令且从不成为候选块：
+  // 强压时全部清理；普通压缩仅清理非冻结区且不会打断保留块前缀缓存的过期提示。
+  for (const [index, entry] of view.entries.entries()) {
+    if (entry.message.role === 'system' || entry.message.source.kind !== 'acc-hint') continue
+    if (removed.has(entry.node.seq)) continue
+    if (canCleanWithoutBreakingPrefix(index)) removed.add(entry.node.seq)
   }
 
   // ACC 块不在清单里，清走它们省下的 token 单独从 tokensAfter 里扣；已被 targets 计过的不重复扣。
