@@ -2,3 +2,4 @@ allowBuilds:
   koffi: true
 minimumReleaseAgeExclude:
   - acc-tokenizer@0.1.0
+  - acc-tokenizer@0.1.1
