@@ -1,0 +1,47 @@
+{
+  "generatedBy": "packages/world/test/tickets.test.ts + gate.test.ts",
+  "ticketKinds": [
+    "player",
+    "teleport",
+    "structure",
+    "portal"
+  ],
+  "levels": {
+    "FULL": {
+      "blocks": true,
+      "entities": true
+    },
+    "BLOCK": {
+      "blocks": true,
+      "entities": false
+    },
+    "ENTITY": {
+      "blocks": false,
+      "entities": false
+    },
+    "unloaded": {
+      "blocks": false,
+      "entities": false
+    }
+  },
+  "sorting": "FULL>BLOCK>ENTITY -> distance -> coordinates",
+  "worldTicker": {
+    "hz": 20,
+    "randomTickSpeed": 1,
+    "twoTickRandomTicks": {
+      "full": 2,
+      "block": 2,
+      "entity": 0,
+      "null": 0
+    },
+    "levelRaiseImmediate": true,
+    "removeImmediateFreeze": true
+  },
+  "testFiles": [
+    "packages/world/test/tickets.test.ts",
+    "packages/world/test/gate.test.ts"
+  ],
+  "testsPassed": 6,
+  "log": "docs/evidence/p2/p2-031-tickets.log",
+  "pass": true
+}

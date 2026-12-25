@@ -1,0 +1,90 @@
+{
+  "generatedBy": "tools/three-channel.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "channels": {
+    "opaque": 13,
+    "alpha": 71,
+    "semi": 86,
+    "total": 170
+  },
+  "channelSemantics": {
+    "opaque": "不透明/alpha-test 关闭混合",
+    "cutout": "alpha-test discard (树叶/草)",
+    "semi": "水/玻璃半透明 + 距离由远及近排序"
+  },
+  "fluidAnimation": {
+    "water": {
+      "frames": 32,
+      "frameMs": 100
+    },
+    "lava": {
+      "frames": 20,
+      "frameMs": 150
+    },
+    "modulo": "floor(time/frameMs) % frames"
+  },
+  "views": [
+    {
+      "index": 0,
+      "name": "glass",
+      "screenshot": "docs/evidence/p2/p2-025-glass.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "camera": {
+        "name": "glass",
+        "x": 10,
+        "y": 22.2,
+        "z": 8,
+        "targetX": 22,
+        "targetY": 22.2,
+        "targetZ": 8
+      },
+      "totals": {
+        "opaque": 13,
+        "alpha": 71,
+        "semi": 86,
+        "total": 170
+      },
+      "stats": {
+        "drawCalls": 6,
+        "quads": 170,
+        "triangles": 341,
+        "errors": 0
+      }
+    },
+    {
+      "index": 1,
+      "name": "underwater",
+      "screenshot": "docs/evidence/p2/p2-025-underwater.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "camera": {
+        "name": "underwater",
+        "x": 22,
+        "y": 22.2,
+        "z": 8,
+        "targetX": 22,
+        "targetY": 28.5,
+        "targetZ": 8
+      },
+      "totals": {
+        "opaque": 13,
+        "alpha": 71,
+        "semi": 86,
+        "total": 170
+      },
+      "stats": {
+        "drawCalls": 6,
+        "quads": 170,
+        "triangles": 341,
+        "errors": 0
+      }
+    }
+  ],
+  "maxRerunDiffPct": 0,
+  "pass": true,
+  "pageErrors": [],
+  "consoleErrors": []
+}

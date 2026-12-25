@@ -1,0 +1,61 @@
+{
+  "spec": "P2-033",
+  "measuredAt": "2026-12-25T08:56:50.772Z",
+  "baseline": {
+    "source": "docs/perf/P2-baseline.json",
+    "renderEnv": "node-headless-no-coverage",
+    "sampleChunks": 64,
+    "sections": 614,
+    "genMs": 4.328,
+    "meshAvgMs": 1.639,
+    "sampleFaces": 1455781,
+    "sampleQuads": 1455781,
+    "pass": true,
+    "smoothLighting": true,
+    "ao": true,
+    "note": "meshSection 默认 smoothLighting=true（含 AO），按单非空 section 计；greedy=false 的基准口径"
+  },
+  "mesher023": {
+    "source": "docs/perf/P2-023-mesher.json",
+    "overallMeanMs": 2.287,
+    "sectionsMeshed": 614,
+    "deterministic": true,
+    "pass": true,
+    "greedy": {
+      "pass": true,
+      "plainQuads": 6479,
+      "greedyQuads": 2748,
+      "reductionPct": 57.59
+    }
+  },
+  "parity": {
+    "source": "docs/perf/P2-022-greedy-parity.json",
+    "maxDiffPct": 0.0264,
+    "targetDiffPct": 0.5,
+    "greedyQuads": 262580,
+    "plainQuads": 597085,
+    "reductionPct": 56.02,
+    "cameras": 6,
+    "pass": true
+  },
+  "view8": {
+    "source": "docs/evidence/p2/p2-033-view8.json",
+    "renderEnv": "gpu",
+    "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+    "resolution": {
+      "width": 1280,
+      "height": 720
+    },
+    "bootMs": 548.2,
+    "bootUnder3s": true,
+    "fps": 60,
+    "frameMs": 2.2,
+    "p95Ms": 6.5,
+    "drawCalls": 219,
+    "quads": 92652,
+    "viewDistance": 8,
+    "maxMinDistanceSq": 7616.25,
+    "pass": true
+  },
+  "pass": true
+}

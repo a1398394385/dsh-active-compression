@@ -1,0 +1,30 @@
+{
+  "seed": 12345,
+  "sampleChunks": 256,
+  "genMs": 5.6746,
+  "genRunsMs": [
+    5.6833,
+    5.6658
+  ],
+  "lightMs": 0.006296,
+  "meshAvgMs": 0.7339,
+  "meshRunsMs": [
+    0.7408,
+    0.727
+  ],
+  "surfaceMeshMs": 0.5295,
+  "mergeRatio": 0.565,
+  "sampleFaces": 783502,
+  "sampleQuads": 442660,
+  "sections": 2321,
+  "sectionsPerRun": 2321,
+  "repeatability": {
+    "genDiffPct": 0.307,
+    "meshDiffPct": 1.859,
+    "limitPct": 5
+  },
+  "chunkHash": "a74e68b6acd4cfd7",
+  "sameSeedHashMatch": true,
+  "renderEnv": "gpu",
+  "method": "independent Node process without coverage; warmed runs; 16x16 chunks, all non-empty sections (per-section mesh average, not per-chunk)"
+}

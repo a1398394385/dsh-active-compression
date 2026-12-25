@@ -1,0 +1,946 @@
+{
+  "generatedBy": "tools/sky-visual.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "rotation": {
+    "frames": [
+      {
+        "yaw": 0,
+        "file": "docs/evidence/p2/sky/rot-000.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 15,
+        "file": "docs/evidence/p2/sky/rot-015.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 30,
+        "file": "docs/evidence/p2/sky/rot-030.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 45,
+        "file": "docs/evidence/p2/sky/rot-045.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 60,
+        "file": "docs/evidence/p2/sky/rot-060.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 75,
+        "file": "docs/evidence/p2/sky/rot-075.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 90,
+        "file": "docs/evidence/p2/sky/rot-090.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 105,
+        "file": "docs/evidence/p2/sky/rot-105.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 120,
+        "file": "docs/evidence/p2/sky/rot-120.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 135,
+        "file": "docs/evidence/p2/sky/rot-135.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 150,
+        "file": "docs/evidence/p2/sky/rot-150.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 165,
+        "file": "docs/evidence/p2/sky/rot-165.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 180,
+        "file": "docs/evidence/p2/sky/rot-180.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 195,
+        "file": "docs/evidence/p2/sky/rot-195.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 210,
+        "file": "docs/evidence/p2/sky/rot-210.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 225,
+        "file": "docs/evidence/p2/sky/rot-225.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 240,
+        "file": "docs/evidence/p2/sky/rot-240.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 255,
+        "file": "docs/evidence/p2/sky/rot-255.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 270,
+        "file": "docs/evidence/p2/sky/rot-270.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 285,
+        "file": "docs/evidence/p2/sky/rot-285.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 300,
+        "file": "docs/evidence/p2/sky/rot-300.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 315,
+        "file": "docs/evidence/p2/sky/rot-315.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 330,
+        "file": "docs/evidence/p2/sky/rot-330.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      },
+      {
+        "yaw": 345,
+        "file": "docs/evidence/p2/sky/rot-345.png",
+        "horizonRgb": [
+          120.34,
+          173.41,
+          238.11
+        ],
+        "adjacentDiffPct": 0
+      }
+    ],
+    "stepDeg": 15,
+    "maxAdjacentHorizonDiffPct": 0,
+    "thresholdPct": 2,
+    "pass": true,
+    "diffs": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "timeOfDay": {
+    "sunrise": {
+      "ticks": 0,
+      "file": "docs/evidence/p2/p2-026-sunrise.png",
+      "colors": {
+        "zenith": [
+          0.18,
+          0.26,
+          0.52
+        ],
+        "horizon": [
+          0.96,
+          0.57,
+          0.3
+        ],
+        "fog": [
+          0.86,
+          0.58,
+          0.4
+        ],
+        "sun": [
+          1,
+          0.86,
+          0.58
+        ],
+        "moon": [
+          0.82,
+          0.88,
+          1
+        ]
+      },
+      "sun": [
+        1,
+        0,
+        0
+      ],
+      "moon": [
+        -1,
+        0,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": true,
+      "starVisibility": 0.648,
+      "fog": {
+        "color": [
+          0.86,
+          0.58,
+          0.4
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.5085
+    },
+    "day": {
+      "ticks": 6000,
+      "file": "docs/evidence/p2/p2-026-day.png",
+      "colors": {
+        "zenith": [
+          0.23,
+          0.5,
+          0.9
+        ],
+        "horizon": [
+          0.66,
+          0.82,
+          0.96
+        ],
+        "fog": [
+          0.67,
+          0.81,
+          0.93
+        ],
+        "sun": [
+          1,
+          0.96,
+          0.82
+        ],
+        "moon": [
+          0.84,
+          0.9,
+          1
+        ]
+      },
+      "sun": [
+        6.123233995736766e-17,
+        1,
+        0
+      ],
+      "moon": [
+        -6.123233995736766e-17,
+        -1,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": false,
+      "starVisibility": 0,
+      "fog": {
+        "color": [
+          0.67,
+          0.81,
+          0.93
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.7188333333333333
+    },
+    "sunset": {
+      "ticks": 12000,
+      "file": "docs/evidence/p2/p2-026-sunset.png",
+      "colors": {
+        "zenith": [
+          0.17,
+          0.18,
+          0.45
+        ],
+        "horizon": [
+          0.86,
+          0.38,
+          0.46
+        ],
+        "fog": [
+          0.72,
+          0.42,
+          0.48
+        ],
+        "sun": [
+          1,
+          0.66,
+          0.48
+        ],
+        "moon": [
+          0.86,
+          0.84,
+          1
+        ]
+      },
+      "sun": [
+        -1,
+        1.2246467991473532e-16,
+        0
+      ],
+      "moon": [
+        1,
+        -1.2246467991473532e-16,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": true,
+      "starVisibility": 0.6479999999999996,
+      "fog": {
+        "color": [
+          0.72,
+          0.42,
+          0.48
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.46166666666666667
+    },
+    "night": {
+      "ticks": 18000,
+      "file": "docs/evidence/p2/p2-026-night.png",
+      "colors": {
+        "zenith": [
+          0.014999999999999986,
+          0.024999999999999994,
+          0.07500000000000001
+        ],
+        "horizon": [
+          0.040000000000000036,
+          0.06,
+          0.13
+        ],
+        "fog": [
+          0.03500000000000003,
+          0.05499999999999999,
+          0.12
+        ],
+        "sun": [
+          0.72,
+          0.8,
+          1
+        ],
+        "moon": [
+          0.84,
+          0.9,
+          1
+        ]
+      },
+      "sun": [
+        -1.8369701987210297e-16,
+        -1,
+        0
+      ],
+      "moon": [
+        1.8369701987210297e-16,
+        1,
+        0
+      ],
+      "sunVisible": false,
+      "moonVisible": true,
+      "starVisibility": 1,
+      "fog": {
+        "color": [
+          0.03500000000000003,
+          0.05499999999999999,
+          0.12
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.06325
+    }
+  },
+  "colors": {
+    "sunrise": {
+      "ticks": 0,
+      "file": "docs/evidence/p2/p2-026-sunrise.png",
+      "colors": {
+        "zenith": [
+          0.18,
+          0.26,
+          0.52
+        ],
+        "horizon": [
+          0.96,
+          0.57,
+          0.3
+        ],
+        "fog": [
+          0.86,
+          0.58,
+          0.4
+        ],
+        "sun": [
+          1,
+          0.86,
+          0.58
+        ],
+        "moon": [
+          0.82,
+          0.88,
+          1
+        ]
+      },
+      "sun": [
+        1,
+        0,
+        0
+      ],
+      "moon": [
+        -1,
+        0,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": true,
+      "starVisibility": 0.648,
+      "fog": {
+        "color": [
+          0.86,
+          0.58,
+          0.4
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.5085
+    },
+    "day": {
+      "ticks": 6000,
+      "file": "docs/evidence/p2/p2-026-day.png",
+      "colors": {
+        "zenith": [
+          0.23,
+          0.5,
+          0.9
+        ],
+        "horizon": [
+          0.66,
+          0.82,
+          0.96
+        ],
+        "fog": [
+          0.67,
+          0.81,
+          0.93
+        ],
+        "sun": [
+          1,
+          0.96,
+          0.82
+        ],
+        "moon": [
+          0.84,
+          0.9,
+          1
+        ]
+      },
+      "sun": [
+        6.123233995736766e-17,
+        1,
+        0
+      ],
+      "moon": [
+        -6.123233995736766e-17,
+        -1,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": false,
+      "starVisibility": 0,
+      "fog": {
+        "color": [
+          0.67,
+          0.81,
+          0.93
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.7188333333333333
+    },
+    "sunset": {
+      "ticks": 12000,
+      "file": "docs/evidence/p2/p2-026-sunset.png",
+      "colors": {
+        "zenith": [
+          0.17,
+          0.18,
+          0.45
+        ],
+        "horizon": [
+          0.86,
+          0.38,
+          0.46
+        ],
+        "fog": [
+          0.72,
+          0.42,
+          0.48
+        ],
+        "sun": [
+          1,
+          0.66,
+          0.48
+        ],
+        "moon": [
+          0.86,
+          0.84,
+          1
+        ]
+      },
+      "sun": [
+        -1,
+        1.2246467991473532e-16,
+        0
+      ],
+      "moon": [
+        1,
+        -1.2246467991473532e-16,
+        0
+      ],
+      "sunVisible": true,
+      "moonVisible": true,
+      "starVisibility": 0.6479999999999996,
+      "fog": {
+        "color": [
+          0.72,
+          0.42,
+          0.48
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.46166666666666667
+    },
+    "night": {
+      "ticks": 18000,
+      "file": "docs/evidence/p2/p2-026-night.png",
+      "colors": {
+        "zenith": [
+          0.014999999999999986,
+          0.024999999999999994,
+          0.07500000000000001
+        ],
+        "horizon": [
+          0.040000000000000036,
+          0.06,
+          0.13
+        ],
+        "fog": [
+          0.03500000000000003,
+          0.05499999999999999,
+          0.12
+        ],
+        "sun": [
+          0.72,
+          0.8,
+          1
+        ],
+        "moon": [
+          0.84,
+          0.9,
+          1
+        ]
+      },
+      "sun": [
+        -1.8369701987210297e-16,
+        -1,
+        0
+      ],
+      "moon": [
+        1.8369701987210297e-16,
+        1,
+        0
+      ],
+      "sunVisible": false,
+      "moonVisible": true,
+      "starVisibility": 1,
+      "fog": {
+        "color": [
+          0.03500000000000003,
+          0.05499999999999999,
+          0.12
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "brightness": 0.06325
+    }
+  },
+  "screenshots": [
+    "docs/evidence/p2/p2-026-sunrise.png",
+    "docs/evidence/p2/p2-026-day.png",
+    "docs/evidence/p2/p2-026-sunset.png",
+    "docs/evidence/p2/p2-026-night.png",
+    "docs/evidence/p2/p2-026-weather-clear.png",
+    "docs/evidence/p2/p2-026-weather-rain.png",
+    "docs/evidence/p2/p2-026-weather-thunder.png"
+  ],
+  "weather": {
+    "clear": {
+      "file": "docs/evidence/p2/p2-026-weather-clear.png",
+      "fog": {
+        "color": [
+          0.67,
+          0.81,
+          0.93
+        ],
+        "start": 66.56,
+        "end": 128,
+        "density": 1,
+        "rain": 0,
+        "thunder": 0
+      },
+      "sky": {
+        "timeTicks": 6000,
+        "phase": 0.25,
+        "colors": {
+          "zenith": [
+            0.23,
+            0.5,
+            0.9
+          ],
+          "horizon": [
+            0.66,
+            0.82,
+            0.96
+          ],
+          "fog": [
+            0.67,
+            0.81,
+            0.93
+          ],
+          "sun": [
+            1,
+            0.96,
+            0.82
+          ],
+          "moon": [
+            0.84,
+            0.9,
+            1
+          ]
+        },
+        "sunDirection": [
+          6.123233995736766e-17,
+          1,
+          0
+        ],
+        "moonDirection": [
+          -6.123233995736766e-17,
+          -1,
+          0
+        ],
+        "sunVisible": true,
+        "moonVisible": false,
+        "sunriseStrength": 0,
+        "starVisibility": 0,
+        "weather": {
+          "rain": 0,
+          "thunder": 0
+        }
+      }
+    },
+    "rain": {
+      "file": "docs/evidence/p2/p2-026-weather-rain.png",
+      "fog": {
+        "color": [
+          0.56605,
+          0.67338,
+          0.76962
+        ],
+        "start": 29.45132743362832,
+        "end": 56.63716814159292,
+        "density": 2.26,
+        "rain": 0.9,
+        "thunder": 0
+      },
+      "sky": {
+        "timeTicks": 6000,
+        "phase": 0.25,
+        "colors": {
+          "zenith": [
+            0.25673,
+            0.45544999999999997,
+            0.74853
+          ],
+          "horizon": [
+            0.55902,
+            0.68041,
+            0.79071
+          ],
+          "fog": [
+            0.56605,
+            0.67338,
+            0.76962
+          ],
+          "sun": [
+            1,
+            0.96,
+            0.82
+          ],
+          "moon": [
+            0.84,
+            0.9,
+            1
+          ]
+        },
+        "sunDirection": [
+          6.123233995736766e-17,
+          1,
+          0
+        ],
+        "moonDirection": [
+          -6.123233995736766e-17,
+          -1,
+          0
+        ],
+        "sunVisible": true,
+        "moonVisible": false,
+        "sunriseStrength": 0,
+        "starVisibility": 0,
+        "weather": {
+          "rain": 0.9,
+          "thunder": 0
+        }
+      }
+    },
+    "thunder": {
+      "file": "docs/evidence/p2/p2-026-weather-thunder.png",
+      "fog": {
+        "color": [
+          0.47750000000000004,
+          0.5569999999999999,
+          0.633
+        ],
+        "start": 13.312000000000001,
+        "end": 25.6,
+        "density": 5,
+        "rain": 1,
+        "thunder": 1
+      },
+      "sky": {
+        "timeTicks": 6000,
+        "phase": 0.25,
+        "colors": {
+          "zenith": [
+            0.2795,
+            0.4175,
+            0.6194999999999999
+          ],
+          "horizon": [
+            0.473,
+            0.5614999999999999,
+            0.6465
+          ],
+          "fog": [
+            0.47750000000000004,
+            0.5569999999999999,
+            0.633
+          ],
+          "sun": [
+            1,
+            0.96,
+            0.82
+          ],
+          "moon": [
+            0.84,
+            0.9,
+            1
+          ]
+        },
+        "sunDirection": [
+          6.123233995736766e-17,
+          1,
+          0
+        ],
+        "moonDirection": [
+          -6.123233995736766e-17,
+          -1,
+          0
+        ],
+        "sunVisible": true,
+        "moonVisible": false,
+        "sunriseStrength": 0,
+        "starVisibility": 0,
+        "weather": {
+          "rain": 1,
+          "thunder": 1
+        }
+      }
+    },
+    "pass": true
+  },
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

@@ -1,0 +1,24 @@
+{
+  "name": "mc-clone",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @mc/game dev",
+    "build": "pnpm --filter @mc/game run bundle",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm -r build",
+    "lint": "node tools/lint.mjs",
+    "test": "vitest run --pool=forks --maxWorkers=1",
+    "test:coverage": "vitest run --coverage --pool=forks --maxWorkers=1",
+    "ci": "node tools/ci.mjs",
+    "serve": "node tools/serve.mjs apps/game/dist 4173"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "pngjs": "7.0.0",
+    "playwright": "1.66.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -19,6 +19,16 @@ In long-horizon tasks spanning dozens or hundreds of tool calls, traditional age
 - **Protected Tail Guard (right)**: Recent turns, recent tokens, and recent real user messages are automatically shielded from the manifest so active work is never cut off mid-flight.
 - **Compact Summary Replacement**: All remaining redundant exploration folds into one structured summary placed at the oldest removed node, reclaiming most of the context window.
 
+## Design Philosophy
+
+Under finite context windows, most context-compression approaches are compromises driven by **cost and KV-cache reuse** — using fixed thresholds, rigid rules, or algorithmic cards to decide on the model's behalf what to keep and what to drop.
+
+To be honest, **much of our current implementation compromises on cost as well** (if cost didn't matter, the ideal version would let the model prune and curate its context on every single step). The one principle we genuinely refuse to give up is simple:
+
+**Hand the decision of what stays and what goes back to the model — with minimal human meddling and no rigid micromanagement.**
+
+After all, humans are small carbon-based models; we can't guess what a hundred-billion-parameter silicon model actually needs to remember at any given moment. All we do is present history as selectable blocks, expose clear resource readings, and provide a safety fallback — the judgment stays with the model.
+
 ## Why: Ideas from Recent Research
 
 Long-horizon agents in software engineering (SWE) and deep research routinely accumulate hundreds of thousands to millions of tokens per task. Leaving context uncompressed — or relying solely on fixed thresholds — causes two recurring failures:
@@ -73,11 +83,11 @@ End-to-end 73-task WebGL2 voxel engine build from scratch using `magpie / group/
 | Estimated peak cost | `¥25.04` | `¥19.71` | **`¥16.13` (-18.2% vs PTC)** |
 | Compactions | 2 passive (`800K→212K+`) | 3 passive (`550K→136K+`) | **2 model-driven** (`545K→61K`, `623K→78K`) |
 | GPU reduction / Worker | — | `23.33%` / `1.82×` (6w) | **`56.02%` / `2.46×–2.97×` (8w)** |
-| Default `/` live scene | full world | `3×3` debug tile; inverted winding holes | **full streaming world, solid** (default `fly: false`, inverted mouse) |
+| Default `/` live scene | full world (purple/red tint, 1 CI fail) | `3×3` debug tile; inverted winding holes | **full streaming world, solid** (default `fly: false`, inverted mouse) |
 
-> Note: Standard is from Round 1 (no explicit `reasoningEffort`, 800K trigger). PTC and Standard + ACC are from Round 2 (explicit `high` + `maxTokens: 384000`, 550K trigger). Single-run samples; the ACC build also disables back-face culling and shows heavier AO on steep slopes.
+> Note: Standard is from Round 1 (no explicit `reasoningEffort`, 800K trigger). PTC and Standard + ACC are from Round 2 (explicit `high` + `maxTokens: 384000`, 550K trigger). Full clean outputs are included directly in this repo: [standard-r1](benchmarks/mc-clone-track-s/outputs/standard-r1/) · [ptc-r2](benchmarks/mc-clone-track-s/outputs/ptc-r2/) · [standard-acc-r2](benchmarks/mc-clone-track-s/outputs/standard-acc-r2/). Known defects for each run are documented in [REPORT.md](benchmarks/mc-clone-track-s/REPORT.md).
 
-![G2 default entry comparison: PTC 3x3 debug tile (left) vs ACC full streaming world (right)](benchmarks/mc-clone-track-s/assets/compare-g2.png)
+![Three-way live output comparison: Standard R1 (left), PTC R2 spawn island (middle), ACC R2 forest hillside (right)](benchmarks/mc-clone-track-s/assets/compare-3way.png)
 
 ## Installation
 

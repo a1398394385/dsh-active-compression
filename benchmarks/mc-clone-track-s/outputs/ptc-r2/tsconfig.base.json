@@ -1,0 +1,54 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "baseUrl": ".",
+    "paths": {
+      "@mc/math": [
+        "packages/math/src/index.ts"
+      ],
+      "@mc/core": [
+        "packages/core/src/index.ts"
+      ],
+      "@mc/world": [
+        "packages/world/src/index.ts"
+      ],
+      "@mc/entity": [
+        "packages/entity/src/index.ts"
+      ],
+      "@mc/physics": [
+        "packages/physics/src/index.ts"
+      ],
+      "@mc/render": [
+        "packages/render/src/index.ts"
+      ],
+      "@mc/ui": [
+        "packages/ui/src/index.ts"
+      ],
+      "@mc/audio": [
+        "packages/audio/src/index.ts"
+      ],
+      "@mc/persist": [
+        "packages/persist/src/index.ts"
+      ],
+      "@mc/net": [
+        "packages/net/src/index.ts"
+      ]
+    },
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ]
+  }
+}

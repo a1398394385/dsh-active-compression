@@ -1,0 +1,13 @@
+{
+  "task": "P1-008",
+  "benchmark": "SimplexNoise.noise2",
+  "samples": 200000,
+  "warmupSamples": 50000,
+  "elapsedMs": 3.02,
+  "nsPerSample": 15.1,
+  "thresholdNs": 200,
+  "pass": true,
+  "node": "v26.15.1",
+  "cpu": "Apple M4",
+  "date": "2026-12-25T09:00:27.153Z"
+}

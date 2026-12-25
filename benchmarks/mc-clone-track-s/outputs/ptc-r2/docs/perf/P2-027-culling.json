@@ -1,0 +1,53 @@
+{
+  "generatedBy": "tools/culling-e2e.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "uvInsetPx": 0.5,
+  "frustum": {
+    "readyMs": 737,
+    "horizontal": {
+      "drawCalls": 176,
+      "quads": 81779,
+      "sections": 112,
+      "culledByFrustum": 160
+    },
+    "up": {
+      "drawCalls": 4,
+      "quads": 572,
+      "sections": 1,
+      "culledByFrustum": 271
+    },
+    "pass": true,
+    "screenshots": [
+      "docs/evidence/p2/p2-027-horizontal.png",
+      "docs/evidence/p2/p2-027-up.png"
+    ]
+  },
+  "distance": {
+    "readyMs": 954,
+    "loadedChunks": 81,
+    "visibleChunks": 13,
+    "culledByDistance": 591,
+    "sections": 27,
+    "pass": true
+  },
+  "view8": {
+    "readyMs": 2504,
+    "loadedChunks": 289,
+    "fps": 60,
+    "rafP95Ms": 16.8,
+    "workP95Ms": 4.9,
+    "drawCalls": 666,
+    "quads": 319641,
+    "chunks": 103,
+    "sections": 480,
+    "triangles": 639283,
+    "errors": 0,
+    "screenshot": "docs/evidence/p2/p2-027-view8.png",
+    "fpsOk": true
+  },
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

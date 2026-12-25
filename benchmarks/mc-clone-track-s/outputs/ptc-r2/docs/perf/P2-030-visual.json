@@ -1,0 +1,94 @@
+{
+  "generatedBy": "tools/visual.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "buildStamp": "6387d3ddc00488d9",
+  "sameBuild": true,
+  "thresholdPct": 0.5,
+  "baselineManifestBuildStamp": "6387d3ddc00488d9",
+  "mainCheck": {
+    "resolution": "1280x720",
+    "diffPct": 0,
+    "colors": 353,
+    "fps": 60,
+    "drawCalls": 26,
+    "quads": 165,
+    "glErrors": 0
+  },
+  "scenes": [
+    {
+      "index": 0,
+      "name": "spawn-island",
+      "baseline": "docs/screenshots/baseline/spawn-island.png",
+      "rerun": "docs/evidence/p2/visual/spawn-island-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/spawn-island-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 3256,
+      "pass": true
+    },
+    {
+      "index": 1,
+      "name": "spawn-seed12345",
+      "baseline": "docs/screenshots/baseline/spawn-seed12345.png",
+      "rerun": "docs/evidence/p2/visual/spawn-seed12345-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/spawn-seed12345-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 3501,
+      "pass": true
+    },
+    {
+      "index": 2,
+      "name": "cam-forest",
+      "baseline": "docs/screenshots/baseline/cam-forest.png",
+      "rerun": "docs/evidence/p2/visual/cam-forest-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/cam-forest-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 3251,
+      "pass": true
+    },
+    {
+      "index": 3,
+      "name": "canyon",
+      "baseline": "docs/screenshots/baseline/canyon.png",
+      "rerun": "docs/evidence/p2/visual/canyon-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/canyon-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2411,
+      "pass": true
+    },
+    {
+      "index": 4,
+      "name": "third-person",
+      "baseline": "docs/screenshots/baseline/third-person.png",
+      "rerun": "docs/evidence/p2/visual/third-person-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/third-person-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 3087,
+      "pass": true
+    },
+    {
+      "index": 5,
+      "name": "ao-corner",
+      "baseline": "docs/screenshots/baseline/ao-corner.png",
+      "rerun": "docs/evidence/p2/visual/ao-corner-rerun.png",
+      "diffImage": "docs/evidence/p2/visual/ao-corner-diff.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2689,
+      "pass": true
+    }
+  ],
+  "sceneMaxDiffPct": 0,
+  "comparisonDir": "docs/evidence/p2/visual",
+  "updateBaseline": false,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "failures": [],
+  "pass": true
+}

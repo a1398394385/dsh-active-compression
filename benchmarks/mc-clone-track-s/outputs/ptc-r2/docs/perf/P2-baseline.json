@@ -1,0 +1,27 @@
+{
+  "seed": 20261225,
+  "sampleChunks": 256,
+  "genMs": 3.3813,
+  "lightMs": 0.0015,
+  "meshAvgMs": 0.5508,
+  "surfaceMeshMs": 0.3971,
+  "mergeRatio": 0.7881,
+  "greedyReductionPct": 21.19,
+  "sampleFaces": 552411,
+  "sampleQuads": 435382,
+  "sections": 609,
+  "surfaceSections": 64,
+  "renderEnv": "node-only",
+  "repeat": {
+    "pass1Ms": 3.4014,
+    "pass2Ms": 3.3613,
+    "diffPct": 1.181
+  },
+  "deterministic": {
+    "hashA": "ab8cf316e348eb47ee138fd41350c5dc",
+    "hashB": "ab8cf316e348eb47ee138fd41350c5dc",
+    "hashOther": "bbbd6dd14797dc7ad10d6448e21bd550",
+    "stable": true,
+    "seedSensitive": true
+  }
+}

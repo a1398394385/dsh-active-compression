@@ -1,0 +1,21 @@
+{
+  "seed": 20261225,
+  "chunks": 256,
+  "workers": 6,
+  "cpuCount": 10,
+  "singleThreadMs": 2671.76,
+  "poolMs": 1470.69,
+  "workerSpawnMs": 10.58,
+  "workerWarmupMs": 127.21,
+  "speedup": 1.817,
+  "hashEqual": true,
+  "mergeHash": "1e2d1a55371f516c0c9852b39e930a45",
+  "singleHash": "1e2d1a55371f516c0c9852b39e930a45",
+  "poolStats": {
+    "tasks": 324,
+    "requested": 256,
+    "completedTasks": 324,
+    "maxConcurrency": 6,
+    "barrierChecks": 256
+  }
+}

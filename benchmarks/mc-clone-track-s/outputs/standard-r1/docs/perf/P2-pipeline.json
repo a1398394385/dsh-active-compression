@@ -1,0 +1,33 @@
+{
+  "seed": 12345,
+  "sampleChunks": 64,
+  "genMs": 8.7213,
+  "singleChunkMs": 9.5915,
+  "sequence": [
+    "STRUCTURE_STARTS",
+    "STRUCTURE_REFERENCES",
+    "BIOMES",
+    "NOISE",
+    "SURFACE",
+    "CARVERS",
+    "FEATURES",
+    "INITIALIZE_LIGHT",
+    "LIGHT",
+    "SPAWN",
+    "FULL"
+  ],
+  "timings": {
+    "STRUCTURE_STARTS": 0.0002090000000123382,
+    "STRUCTURE_REFERENCES": 0.00008300000001781882,
+    "BIOMES": 0.41908300000000054,
+    "NOISE": 4.359540999999979,
+    "SURFACE": 0.06566600000002154,
+    "CARVERS": 4.312291999999985,
+    "FEATURES": 0.002207999999995991,
+    "INITIALIZE_LIGHT": 0.3732909999999947,
+    "LIGHT": 0.019624999999990678,
+    "SPAWN": 0.003999999999990678,
+    "FULL": 0.0006250000000136424
+  },
+  "note": "standalone process, default generator options, 4-chunk warmup before timing"
+}

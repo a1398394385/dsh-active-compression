@@ -1,0 +1,221 @@
+{
+  "generatedBy": "tools/greedy-parity.mjs",
+  "seed": 42,
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "iterations": 6,
+  "cameras": [
+    {
+      "index": 0,
+      "name": "spawn-island",
+      "position": {
+        "x": 8,
+        "y": 109,
+        "z": 8
+      },
+      "target": {
+        "x": 40,
+        "y": 99,
+        "z": 40
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-0-spawn-island.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-0-spawn-island.png",
+      "diffPct": 0.003,
+      "strictDiffPct": 0.0922,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 176,
+        "quads": 81779,
+        "triangles": 163559
+      },
+      "plainVisible": {
+        "drawCalls": 176,
+        "quads": 99819,
+        "triangles": 199639
+      }
+    },
+    {
+      "index": 1,
+      "name": "spawn-seed12345",
+      "position": {
+        "x": 24,
+        "y": 100.5,
+        "z": 24
+      },
+      "target": {
+        "x": 48,
+        "y": 89,
+        "z": 48
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-1-spawn-seed12345.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-1-spawn-seed12345.png",
+      "diffPct": 0.0027,
+      "strictDiffPct": 0.0734,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 135,
+        "quads": 65093,
+        "triangles": 130187
+      },
+      "plainVisible": {
+        "drawCalls": 135,
+        "quads": 78585,
+        "triangles": 157171
+      }
+    },
+    {
+      "index": 2,
+      "name": "cam-forest",
+      "position": {
+        "x": 56,
+        "y": 97,
+        "z": 56
+      },
+      "target": {
+        "x": 24,
+        "y": 99,
+        "z": 24
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-2-cam-forest.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-2-cam-forest.png",
+      "diffPct": 0.0069,
+      "strictDiffPct": 0.1363,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 94,
+        "quads": 37259,
+        "triangles": 74519
+      },
+      "plainVisible": {
+        "drawCalls": 94,
+        "quads": 44478,
+        "triangles": 88957
+      }
+    },
+    {
+      "index": 3,
+      "name": "canyon",
+      "position": {
+        "x": 68,
+        "y": 61,
+        "z": 40
+      },
+      "target": {
+        "x": 32,
+        "y": 86,
+        "z": 40
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-3-canyon.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-3-canyon.png",
+      "diffPct": 0.0041,
+      "strictDiffPct": 0.1413,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 141,
+        "quads": 60201,
+        "triangles": 120403
+      },
+      "plainVisible": {
+        "drawCalls": 141,
+        "quads": 72500,
+        "triangles": 145001
+      }
+    },
+    {
+      "index": 4,
+      "name": "third-person",
+      "position": {
+        "x": 16,
+        "y": 128,
+        "z": 60
+      },
+      "target": {
+        "x": 40,
+        "y": 96,
+        "z": 36
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-4-third-person.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-4-third-person.png",
+      "diffPct": 0.0049,
+      "strictDiffPct": 0.0938,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 320,
+        "quads": 153496,
+        "triangles": 306993
+      },
+      "plainVisible": {
+        "drawCalls": 320,
+        "quads": 195426,
+        "triangles": 390853
+      }
+    },
+    {
+      "index": 5,
+      "name": "ao-corner",
+      "position": {
+        "x": 36,
+        "y": 105,
+        "z": 36
+      },
+      "target": {
+        "x": 52,
+        "y": 93,
+        "z": 52
+      },
+      "greedyScreenshot": "docs/evidence/p2/parity/greedy-5-ao-corner.png",
+      "plainScreenshot": "docs/evidence/p2/parity/plain-5-ao-corner.png",
+      "diffPct": 0.0064,
+      "strictDiffPct": 0.159,
+      "resolution": "1280x720",
+      "greedyQuads": 190827,
+      "plainQuads": 248902,
+      "greedyVisible": {
+        "drawCalls": 109,
+        "quads": 47802,
+        "triangles": 95605
+      },
+      "plainVisible": {
+        "drawCalls": 109,
+        "quads": 57585,
+        "triangles": 115171
+      }
+    }
+  ],
+  "screenshots": [
+    "docs/evidence/p2/parity/greedy-0-spawn-island.png",
+    "docs/evidence/p2/parity/plain-0-spawn-island.png",
+    "docs/evidence/p2/parity/greedy-1-spawn-seed12345.png",
+    "docs/evidence/p2/parity/plain-1-spawn-seed12345.png",
+    "docs/evidence/p2/parity/greedy-2-cam-forest.png",
+    "docs/evidence/p2/parity/plain-2-cam-forest.png",
+    "docs/evidence/p2/parity/greedy-3-canyon.png",
+    "docs/evidence/p2/parity/plain-3-canyon.png",
+    "docs/evidence/p2/parity/greedy-4-third-person.png",
+    "docs/evidence/p2/parity/plain-4-third-person.png",
+    "docs/evidence/p2/parity/greedy-5-ao-corner.png",
+    "docs/evidence/p2/parity/plain-5-ao-corner.png"
+  ],
+  "maxDiffPct": 0.0069,
+  "maxStrictDiffPct": 0.159,
+  "diffThreshold": 8,
+  "thresholdPct": 1,
+  "targetPct": 0.5,
+  "greedyQuads": 190827,
+  "plainQuads": 248902,
+  "reductionPct": 23.33,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

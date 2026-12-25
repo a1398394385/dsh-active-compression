@@ -1,0 +1,16 @@
+{
+  "task": "P1-008",
+  "metric": "noise2 ns/sample",
+  "samplesPerRound": 200000,
+  "rounds": 5,
+  "thresholdNs": 200,
+  "perlinNsPerSample": 13.28,
+  "simplexNsPerSample": 19.62,
+  "perlinBestNs": 5.58,
+  "simplexBestNs": 16.37,
+  "worstMeanNs": 19.62,
+  "pass": true,
+  "node": "v26.15.1",
+  "cpu": "Apple M4",
+  "command": "node tools/bench-noise.mjs"
+}

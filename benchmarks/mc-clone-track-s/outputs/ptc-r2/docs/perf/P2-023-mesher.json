@@ -1,0 +1,39 @@
+{
+  "generatedBy": "tools/bench-mesher.mjs",
+  "summary": {
+    "seed": 20261225,
+    "sampleChunks": 64,
+    "sections": 609,
+    "overallMeanMs": 0.529,
+    "p95Ms": 0.611,
+    "maxMs": 4.27,
+    "aoEnabled": true,
+    "smoothLighting": true,
+    "renderEnv": "node-only",
+    "pass": true
+  },
+  "overallMeanMs": 0.529,
+  "greedy": {
+    "terrainSampleChunks": 64,
+    "terrainPlainQuads": 117252,
+    "terrainGreedyQuads": 20054,
+    "terrainReductionPct": 82.9,
+    "fullPlainQuads": 552411,
+    "fullGreedyQuads": 435382,
+    "fullReductionPct": 21.19,
+    "mergedQuads": 2268,
+    "mergedLightMismatch": 0,
+    "pass": true
+  },
+  "ao": {
+    "levelsObserved": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "gradientQuads": 17091,
+    "totalQuadsChecked": 20054,
+    "levels4": true
+  }
+}

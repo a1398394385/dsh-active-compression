@@ -1,0 +1,23 @@
+{
+  "name": "@mc/game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "bundle": "vite build",
+    "preview": "vite preview",
+    "build": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@mc/core": "workspace:*",
+    "@mc/math": "workspace:*",
+    "@mc/world": "workspace:*",
+    "@mc/render": "workspace:*",
+    "@mc/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}

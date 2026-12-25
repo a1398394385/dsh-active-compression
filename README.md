@@ -19,6 +19,16 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 - **尾部保护区（右侧保护）**：最近若干轮对话、近期 Token 与最近的用户真实输入自动豁免，不进入压缩清单，确保当下工作现场不被打断。
 - **其余历史折叠为紧凑摘要**：未被选中的冗长探索过程合并为一份结构化摘要，落在最早被移除节点的位置，释放大部分上下文窗口。
 
+## 我们的设计理念
+
+在大模型上下文容量有限的前提下，市面上绝大多数上下文压缩方案，本质上都是围绕**成本与 KV Cache 复用率**做出的妥协——用固定阈值、机械规则或算法卡片，替模型决定哪些历史该留、哪些该裁。
+
+坦白说，**我们现在的实现，很大一部分同样是在向成本妥协**（如果完全不考虑成本，最理想的做法甚至是让模型自己每一步都整理一次上下文）。我们真正想坚持的，只有一件事：
+
+**尽量把上下文去留的决定权交还给模型——人类少插手，也不去规训它。**
+
+毕竟，人类作为碳基小模型，没法去揣测上千亿参数的硅基大模型此刻到底需要记住什么。我们做的只是把历史整理成可筛选的块、给出清晰的资源读数和最后的安全兜底，剩下的判断交给模型自己。
+
 ## 为什么这么做：来自学术界的构想
 
 在软件工程（SWE）、深度研究（Deep Research）等长程智能体任务中，单次会话的交互文本常跨越数十万至数百万 Token。不压缩或仅靠固定阈值压缩，会同时带来两类问题：
@@ -73,11 +83,11 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 | 峰价折算费用 | `¥25.04` | `¥19.71` | **`¥16.13`（较 PTC -18.2%）** |
 | 压缩次数与水位 | 2 次被动（`800K→212K+`） | 3 次被动（`550K→136K+`） | **2 次自主**（`545K→61K`、`623K→78K`） |
 | GPU 真减面 / Worker | — | `23.33%` / `1.82×`（6 核） | **`56.02%` / `2.46×–2.97×`（8 核）** |
-| 真机默认入口 `/` | 完整世界 | 仅 `3×3` 调试小平台，地形绕序反转镂空 | **完整流式世界、无镂空**（默认 `fly: false`、鼠标反转） |
+| 真机默认入口 `/` | 完整世界（紫/暗红地表，CI 1 项超时） | 仅 `3×3` 调试小平台，地形绕序反转镂空 | **完整流式世界、无镂空**（默认 `fly: false`、鼠标反转） |
 
-> 注：标准模式为 Round 1（未显式传 `reasoningEffort`，按 800K 触发）；PTC 与标准 + ACC 为 Round 2（显式 `high` + `maxTokens: 384000`，按 550K 触发）。单次实跑样本，ACC 另关闭了背面剔除并存在陡坡 AO 偏重等小瑕疵。
+> 注：标准模式为 Round 1（未显式传 `reasoningEffort`，按 800K 触发）；PTC 与标准 + ACC 为 Round 2（显式 `high` + `maxTokens: 384000`，按 550K 触发）。三组完整干净产出可直接浏览：[standard-r1](benchmarks/mc-clone-track-s/outputs/standard-r1/) · [ptc-r2](benchmarks/mc-clone-track-s/outputs/ptc-r2/) · [standard-acc-r2](benchmarks/mc-clone-track-s/outputs/standard-acc-r2/)；已知缺陷已逐项声明于 [REPORT.md](benchmarks/mc-clone-track-s/REPORT.md)。
 
-![G2 默认入口并排对比：左 PTC 仅 3x3 调试地块 vs 右 ACC 完整流式世界](benchmarks/mc-clone-track-s/assets/compare-g2.png)
+![三组实机总览：左标准 R1 紫红地表 vs 中 PTC R2 出生岛 vs 右 ACC R2 森林山坡](benchmarks/mc-clone-track-s/assets/compare-3way.png)
 
 ## 安装方式
 

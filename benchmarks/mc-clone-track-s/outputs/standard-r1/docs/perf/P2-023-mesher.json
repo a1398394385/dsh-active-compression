@@ -1,0 +1,37 @@
+{
+  "seed": 12345,
+  "sampleSections": 64,
+  "summary": {
+    "overallMeanMs": 0.4544,
+    "meanMsRuns": [
+      0.4523,
+      0.4565
+    ],
+    "limitMs": 4,
+    "pass": true
+  },
+  "repeatability": {
+    "diffPct": 0.914,
+    "limitPct": 5
+  },
+  "greedy": {
+    "greedyQuads": 9727,
+    "plainQuads": 21779,
+    "reductionPct": 55.338,
+    "mergedQuads": 1347,
+    "lightMismatchCount": 0,
+    "pass": true
+  },
+  "ao": {
+    "aoCounts": [
+      4567,
+      7215,
+      8307,
+      18819
+    ],
+    "smoothLighting": true,
+    "flatLightingMeanMs": 0.4633
+  },
+  "renderEnv": "gpu",
+  "method": "independent Node process without coverage; 64 surface non-empty sections; warmed runs"
+}

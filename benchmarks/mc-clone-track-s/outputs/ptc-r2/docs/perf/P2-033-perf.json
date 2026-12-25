@@ -1,0 +1,55 @@
+{
+  "generatedBy": "tools/p2-perf.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "view": {
+    "distanceChunks": 8,
+    "seed": 42,
+    "resolution": "1280x720",
+    "loadedChunks": 289,
+    "stats": {
+      "fps": 60,
+      "rafP95Ms": 16.7,
+      "workP95Ms": 3.6,
+      "p95Ms": 3.6,
+      "drawCalls": 666,
+      "quads": 319641,
+      "chunks": 103,
+      "sections": 480,
+      "triangles": 639283,
+      "errors": 0,
+      "frames": 255
+    }
+  },
+  "frameBudget": {
+    "metric": "per-frame CPU+GL submission work p95 (workTimes)",
+    "p95Ms": 3.6,
+    "rafP95Ms": 16.7,
+    "thresholdMs": 16.7,
+    "workSamples": 96
+  },
+  "bootMs": 1846.3,
+  "bootThresholdMs": 3000,
+  "bootTargetMs": 1500,
+  "bootTimings": {
+    "moduleStart": 0,
+    "rendererMs": 107.1,
+    "generatedMs": 1301.9,
+    "preloadedMs": 1733.2,
+    "readyMs": 1817.4
+  },
+  "settled": true,
+  "meshQueueAtMeasure": 0,
+  "checks": {
+    "fpsOk": true,
+    "p95Ok": true,
+    "bootOk": true,
+    "resolutionOk": true,
+    "settled": true
+  },
+  "screenshot": "docs/evidence/phase-gates/G2/g2-view8.png",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

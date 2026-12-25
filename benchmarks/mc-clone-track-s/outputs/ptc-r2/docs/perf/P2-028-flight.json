@@ -1,0 +1,48 @@
+{
+  "generatedBy": "tools/flight-e2e.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "pointerLock": {
+    "locked": true,
+    "controllerLocked": true
+  },
+  "speeds": {
+    "walkMeters": 11.999,
+    "sprintMeters": 36,
+    "verticalUp": 11.999,
+    "verticalDown": -11.999,
+    "pass": true
+  },
+  "flight30s": {
+    "elapsedMs": 30500,
+    "displacement": 365.99,
+    "start": {
+      "x": 8,
+      "y": 120,
+      "z": 8,
+      "frames": 281
+    },
+    "endPosition": {
+      "x": 8,
+      "y": 120,
+      "z": 373.98559999999117,
+      "yaw": 0,
+      "pitch": 0
+    },
+    "minY": 120,
+    "maxY": 120,
+    "minGroundClearance": 7,
+    "updates": 1832,
+    "frames": 1832,
+    "rafP95Ms": 16.7,
+    "workP95Ms": 5.6,
+    "fps": 60,
+    "pass": true
+  },
+  "screenshot": "docs/evidence/p2/p2-028-flight.png",
+  "errors": 0,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

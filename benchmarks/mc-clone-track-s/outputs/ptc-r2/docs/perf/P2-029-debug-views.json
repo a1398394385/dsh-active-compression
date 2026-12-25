@@ -1,0 +1,92 @@
+{
+  "generatedBy": "tools/debug-views.mjs",
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "initial": {
+    "debugMode": "off",
+    "borders": false,
+    "stats": {
+      "fps": 16.55286571487689,
+      "frameMs": 60.412499999999994,
+      "p95Ms": 716.5999999999999,
+      "drawCalls": 176,
+      "triangles": 163559,
+      "stateChanges": 179,
+      "programs": 3,
+      "textures": 1,
+      "buffers": 797,
+      "quads": 81779,
+      "chunks": 25,
+      "sections": 112,
+      "gpuSections": 272,
+      "culledByFrustum": 160,
+      "culledByDistance": 0,
+      "meshQueue": 0,
+      "lastMeshMs": 0,
+      "errors": 0,
+      "frames": 17,
+      "width": 1280,
+      "height": 720,
+      "loadedChunks": 25
+    }
+  },
+  "deterministicDiffPct": 0,
+  "deterministicOk": true,
+  "modes": {
+    "light": {
+      "screenshot": "docs/evidence/p2/p2-029-light.png",
+      "diffPct": 60.3923,
+      "debugMode": "light",
+      "stats": {
+        "drawCalls": 176,
+        "quads": 81779,
+        "triangles": 163559
+      }
+    },
+    "normal": {
+      "screenshot": "docs/evidence/p2/p2-029-normal.png",
+      "diffPct": 60.3923,
+      "debugMode": "normal",
+      "stats": {
+        "drawCalls": 176,
+        "quads": 81779,
+        "triangles": 163559
+      }
+    },
+    "wireframe": {
+      "screenshot": "docs/evidence/p2/p2-029-wireframe.png",
+      "diffPct": 60.3923,
+      "debugMode": "wireframe",
+      "stats": {
+        "drawCalls": 176,
+        "quads": 81779,
+        "triangles": 163559
+      }
+    },
+    "borders": {
+      "screenshot": "docs/evidence/p2/p2-029-borders.png",
+      "diffPct": 2.873,
+      "debugMode": "off",
+      "borders": true
+    }
+  },
+  "switchesOk": true,
+  "allChanged": true,
+  "invalidMode": {
+    "state": {
+      "debugMode": "off",
+      "borders": false
+    },
+    "diffVsDefaultPct": 0,
+    "fallbackOk": true
+  },
+  "wireframe": {
+    "edges": 12,
+    "floats": 72,
+    "mode": "shader grid + independent chunk border overlay"
+  },
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

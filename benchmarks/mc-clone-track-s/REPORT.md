@@ -40,19 +40,28 @@
 
 *标准模式 CI 唯一失败：`packages/render/test/mesher-ao.test.ts:240`（实测 `4.047 ms` 擦边超过 `≤ 4 ms` 门限）。*
 
-## 源码级真机审计（PTC vs 标准 + ACC，同为 Round 2）
+## 源码级真机审计与已知问题声明
 
-| 审计维度 | PTC 模式（原生 · R2） | 标准模式 + ACC（R2） |
-|---|---|---|
-| 默认入口 `/` 接线 | 仅 `3×3` 调试小平台（完整地形需访问 `/terrain.html`） | 直接接入 `World` + `ChunkStreamer` + `TicketManager` + `greedy` |
-| 背面剔除 / 绕序 | `gl.enable(gl.CULL_FACE)`，但绕序反转导致大面积镂空、木屋变剖面图 | `gl.disable(gl.CULL_FACE)`（双面渲染），画面完整无镂空 |
-| GPU 真实减面 | 上传贪心后顶点，减面 `23.33%` | 直接上传贪心后顶点（无展开），减面 **`56.02%`** |
-| Worker 并行加速 | 6 Worker `1.82×` | 8 Worker **`2.46×–2.97×`** |
-| 交互与小瑕疵 | 飞行/鼠标转向正常，贴图颜色正常 | 默认 `fly: false`（需控制台执行 `window.mc.fly(true)`）、鼠标转向反转、陡坡 AO 偏重 |
+三组完整干净产出（源码、测试、性能 JSON、日志与 `STATUS.md`，已剔除 `node_modules` / `dist` / `coverage` / `docs/evidence` / `docs/plan` / `docs/screenshots`）均已随本目录提供，可直接查阅：
 
-> **关键发现**：PTC 组的 Greedy 与 Plain 共享同一套错误绕序，因此机读视觉等价 `maxDiffPct` 仅 `0.0069%` 仍全绿通过，说明“只看跑分不看真机”会漏掉严重渲染缺陷。
+- **标准模式（原生 · R1）**：[`outputs/standard-r1/`](outputs/standard-r1/)（281 文件，0.96 MB）
+- **PTC 模式（原生 · R2）**：[`outputs/ptc-r2/`](outputs/ptc-r2/)（283 文件，0.96 MB）
+- **标准模式 + ACC（R2）**：[`outputs/standard-acc-r2/`](outputs/standard-acc-r2/)（267 文件，1.08 MB）
 
-## 实机截图并排对比（左：PTC · 右：标准 + ACC · 纯净无浏览器 UI）
+| 审计维度 | 标准模式（原生 · R1） | PTC 模式（原生 · R2） | 标准模式 + ACC（R2） |
+|---|---|---|---|
+| 默认入口 `/` 接线 | 直接接入 `World` + `WorldGenerator` + `greedy` | 仅 `3×3` 调试小平台（真地形藏在 `/terrain.html`） | 直接接入 `World` + `ChunkStreamer` + `TicketManager` + `greedy` |
+| 背面剔除 / 绕序 | `gl.disable(gl.CULL_FACE)`（双面渲染），无镂空 | `gl.enable(gl.CULL_FACE)`，但绕序反转导致大面积镂空、木屋变剖面图 | `gl.disable(gl.CULL_FACE)`（双面渲染），无镂空 |
+| GPU 真实减面 | `45.61%`（26,276 vs 48,307） | `23.33%`（190,827 vs 248,902） | **`56.02%`**（262,580 vs 597,085） |
+| Worker 并行加速 | 4 Worker `6.33×`（128 块） | 6 Worker `1.82×` | 8 Worker **`2.46×–2.97×`** |
+| **已知问题** | ① 独立 CI 唯一失败：`packages/render/test/mesher-ao.test.ts:240`（`4.047 ms > 4 ms`）；② `P2-pipeline.json` 64 块 `genMs = 8.7213 ms` 超限 `≤ 8 ms`；③ 贴图配色异常（紫/暗红/米白地表）；④ 关背面剔除（双面渲染） | ① 默认 `/` 仅 `3×3` 调试小平台；② **严重绕序反转导致大面积镂空、木屋变剖面图**（Greedy 与 Plain 共享错误绕序，导致 `maxDiffPct: 0.0069%` 未检出） | ① 关背面剔除（双面渲染）；② `apps/game/src/main.ts:36` 默认 `fly: false`（`WASD` 需先执行 `window.mc.fly(true)`）；③ `packages/render/src/flight.ts:73-83` 的 `applyMouseLook` 鼠标转向反转；④ 陡坡 AO 偏重 |
+
+> **关键发现**：PTC 组的 Greedy 与 Plain 共享同一套错误绕序，因此机读视觉等价 `maxDiffPct` 仅 `0.0069%` 仍全绿通过；标准模式则存在 `P2-pipeline.json` `genMs` 超限与贴图配色异常，说明“只看跑分不看真机”会漏掉严重缺陷。
+
+## 实机截图并排对比（纯净无浏览器 UI）
+
+### 0. 三组总览（左：标准 R1 · 中：PTC R2 出生岛 · 右：标准 + ACC R2 森林山坡）
+![三组实机总览：左标准 R1 紫红地表 vs 中 PTC R2 出生岛 vs 右 ACC R2 森林山坡](assets/compare-3way.png)
 
 ### 1. G2 官方默认入口对比（`ptc/g2-main.png` vs `acc/g2-scene-1.png`）
 ![G2 默认入口对比：左 PTC 仅 3x3 调试地块 vs 右 ACC 完整流式世界](assets/compare-g2.png)

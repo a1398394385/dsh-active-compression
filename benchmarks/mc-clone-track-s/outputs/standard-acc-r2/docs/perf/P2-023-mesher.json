@@ -1,0 +1,30 @@
+{
+  "spec": "P2-023",
+  "renderEnv": "node-headless-single-worker",
+  "measuredAt": "2026-12-25T09:00:17.727Z",
+  "seed": 12345,
+  "sampleChunks": 64,
+  "sampleSections": 614,
+  "summary": {
+    "overallMeanMs": 2.1408,
+    "sectionsMeshed": 614,
+    "deterministic": true,
+    "pass": true
+  },
+  "greedy": {
+    "pass": true,
+    "plainQuads": 6479,
+    "greedyQuads": 2748,
+    "reductionPct": 57.59
+  },
+  "ao": {
+    "levels": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "smoothLightingFallback": true
+  },
+  "pass": true
+}

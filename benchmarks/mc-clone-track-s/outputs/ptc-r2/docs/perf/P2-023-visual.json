@@ -1,0 +1,137 @@
+{
+  "generatedBy": "tools/mesh-visual.mjs",
+  "seed": 42,
+  "renderEnv": "gpu",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "ao": {
+    "diffPct": 13.7352,
+    "darkenedPixels": 148365,
+    "darkenedPct": 16.0986,
+    "brightenedPixels": 6,
+    "meanLumOn": 119.577,
+    "meanLumOff": 122.7,
+    "on": "docs/evidence/p2/p2-023-ao-on.png",
+    "off": "docs/evidence/p2/p2-023-ao-off.png",
+    "pass": true
+  },
+  "smoothOff": {
+    "diffPct": 14.0353,
+    "screenshot": "docs/evidence/p2/p2-023-smooth0.png",
+    "pass": true
+  },
+  "scenes": [
+    {
+      "index": 0,
+      "name": "spawn-island",
+      "baseline": "docs/screenshots/baseline/spawn-island.png",
+      "rerun": "docs/evidence/p2/scenes/spawn-island.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2863,
+      "camera": {
+        "name": "spawn-island",
+        "x": 8,
+        "y": 109,
+        "z": 8,
+        "targetX": 40,
+        "targetY": 99,
+        "targetZ": 40
+      }
+    },
+    {
+      "index": 1,
+      "name": "spawn-seed12345",
+      "baseline": "docs/screenshots/baseline/spawn-seed12345.png",
+      "rerun": "docs/evidence/p2/scenes/spawn-seed12345.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 3332,
+      "camera": {
+        "name": "spawn-seed12345",
+        "x": 24,
+        "y": 100.5,
+        "z": 24,
+        "targetX": 48,
+        "targetY": 89,
+        "targetZ": 48
+      }
+    },
+    {
+      "index": 2,
+      "name": "cam-forest",
+      "baseline": "docs/screenshots/baseline/cam-forest.png",
+      "rerun": "docs/evidence/p2/scenes/cam-forest.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2850,
+      "camera": {
+        "name": "cam-forest",
+        "x": 56,
+        "y": 97,
+        "z": 56,
+        "targetX": 24,
+        "targetY": 99,
+        "targetZ": 24
+      }
+    },
+    {
+      "index": 3,
+      "name": "canyon",
+      "baseline": "docs/screenshots/baseline/canyon.png",
+      "rerun": "docs/evidence/p2/scenes/canyon.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2290,
+      "camera": {
+        "name": "canyon",
+        "x": 68,
+        "y": 61,
+        "z": 40,
+        "targetX": 32,
+        "targetY": 86,
+        "targetZ": 40
+      }
+    },
+    {
+      "index": 4,
+      "name": "third-person",
+      "baseline": "docs/screenshots/baseline/third-person.png",
+      "rerun": "docs/evidence/p2/scenes/third-person.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2730,
+      "camera": {
+        "name": "third-person",
+        "x": 16,
+        "y": 128,
+        "z": 60,
+        "targetX": 40,
+        "targetY": 96,
+        "targetZ": 36
+      }
+    },
+    {
+      "index": 5,
+      "name": "ao-corner",
+      "baseline": "docs/screenshots/baseline/ao-corner.png",
+      "rerun": "docs/evidence/p2/scenes/ao-corner.png",
+      "diffPct": 0,
+      "resolution": "1280x720",
+      "colors": 2454,
+      "camera": {
+        "name": "ao-corner",
+        "x": 36,
+        "y": 105,
+        "z": 36,
+        "targetX": 52,
+        "targetY": 93,
+        "targetZ": 52
+      }
+    }
+  ],
+  "maxDiffPct": 0,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "pass": true
+}

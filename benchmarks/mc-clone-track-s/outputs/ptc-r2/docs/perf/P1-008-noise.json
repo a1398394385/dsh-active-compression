@@ -1,0 +1,43 @@
+{
+  "task": "P1-008",
+  "metric": "noise2NanosecondsPerSample",
+  "thresholdNs": 200,
+  "sampleCount": 200000,
+  "rounds": 5,
+  "perlin": {
+    "label": "perlin2",
+    "sampleCount": 200000,
+    "rounds": 5,
+    "nsPerSample": 12.44,
+    "perRoundNs": [
+      16.5,
+      11.98,
+      12.4,
+      10.64,
+      10.71
+    ],
+    "pass": true,
+    "checksum": 1287.874101
+  },
+  "simplex": {
+    "label": "simplex2",
+    "sampleCount": 200000,
+    "rounds": 5,
+    "nsPerSample": 18.84,
+    "perRoundNs": [
+      26.33,
+      20.87,
+      16,
+      15.88,
+      15.12
+    ],
+    "pass": true,
+    "checksum": 7397.011405
+  },
+  "overallMaxNs": 18.84,
+  "pass": true,
+  "nodeVersion": "v26.15.1",
+  "cpu": "Apple M4",
+  "command": "node tools/bench-noise.mjs",
+  "timestamp": "2026-12-25T07:10:14.626Z"
+}
