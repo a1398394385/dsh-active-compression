@@ -56,6 +56,8 @@
   <g id="header">
     <text x="64" y="98" font-size="34" font-weight="600" fill="#E2E8F0" letter-spacing="-0.5">dsh-active-compression</text>
     <text x="64" y="128" font-size="15" font-weight="400" fill="#94A3B8">Model-driven context compaction with prefix-stable summaries</text>
+    <text x="1208" y="96" font-size="17" font-weight="500" fill="#CBD5E1" text-anchor="end">碳基小模型，不替硅基大模型决定记忆。</text>
+    <text x="1208" y="124" font-size="13" font-weight="400" fill="#64748B" text-anchor="end">Carbon doesn't decide what silicon remembers.</text>
   </g>
 
   <g id="alignment-guides" stroke="#334155" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.6">

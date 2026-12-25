@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Active context compression",
-    "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes."
+    "description": "Model-driven context compaction: selectively keep key blocks verbatim, fold the rest into prefix-stable summaries to preserve KV-cache reuse, with tail protection, tiered pressure prompts, and native fallback — because carbon shouldn't decide what silicon remembers."
   }
 }

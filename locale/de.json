@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Aktive Kontextkomprimierung",
-    "description": "Lässt das Modell seinen Verlauf mit eigenen Werkzeugen zu einer Zusammenfassung falten und meldet ihm gestufte Hinweise, wenn der Kontext an sein Limit kommt."
+    "description": "Modellgesteuerte Kontextkomprimierung: Wichtige Blöcke wahlweise wörtlich behalten, den Rest in präfixstabile Zusammenfassungen für KV-Cache-Wiederverwendung falten – mit Endschutz, gestuften Hinweisen und nativem Fallback. Denn Kohlenstoff sollte nicht entscheiden, was Silizium behält."
   }
 }

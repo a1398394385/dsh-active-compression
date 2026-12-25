@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Compactação de contexto ativa",
-    "description": "Permite que o modelo dobre seu próprio histórico em um resumo com ferramentas próprias e receba avisos escalonados quando o contexto se aproxima do limite."
+    "description": "Compactação de contexto orientada pelo modelo: mantenha blocos-chave literalmente, dobre o restante em resumos estáveis por prefixo para reutilizar o cache KV, com proteção final, avisos escalonados e fallback nativo. O carbono não deveria decidir o que o silício lembra."
   }
 }

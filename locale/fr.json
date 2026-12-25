@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Compression de contexte active",
-    "description": "Permet au modèle de replier son historique en un résumé avec ses propres outils et de recevoir des avis gradués lorsque le contexte approche de sa limite."
+    "description": "Compression de contexte pilotée par le modèle : conservez librement les blocs clés mot pour mot, repliez le reste en résumés stables par préfixe pour préserver le cache KV, avec protection de fin, alertes graduées et repli natif. Le carbone ne devrait pas décider de ce que le silicium retient."
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-active-compression",
-  "description": "Model-driven two-zone incremental context compaction with prefix-stable summary nodes",
+  "description": "Model-driven context compaction with selective verbatim block retention, prefix-stable summaries for KV-cache reuse, tail protection, and tiered guardrails with native fallback — because carbon shouldn't decide what silicon remembers.",
   "version": "0.8.1",
   "icon": "./icon.svg",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Compresión de contexto activa",
-    "description": "Permite al modelo plegar su historial en un resumen con herramientas propias y recibir avisos escalonados cuando el contexto se acerca a su límite."
+    "description": "Compresión de contexto guiada por el modelo: conserva bloques clave de forma literal, pliega el resto en resúmenes estables por prefijo para reutilizar la caché KV, con protección final, avisos escalonados y respaldo nativo. El carbono no debe decidir qué recuerda el silicio."
   }
 }
