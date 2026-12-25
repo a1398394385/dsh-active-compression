@@ -59,6 +59,26 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 - **暂不支持 PTC 模式**：使用 `@deepseek-ai/dsh-tool-registry-ptc`（Programmatic Tool Calling，顶层仅暴露 `run_code`）的 Preset 暂不支持 ACC 接管；设置面板会将其标记为不支持并阻止切换，运行期遇到 PTC 会话自动保持 DSH 原生压缩。
 - **不做权重微调与外部无损召回**：ACON 式的离线摘要指南优化、ACM 式的外部存储与 `query_memory` 召回，以及 CompAct-Bench 式的 25% / 50% / 75% 断点续跑回归评测，均列为后续探索方向。
 
+## 实测表现（MC-Clone v4.2 Track S）
+
+使用 `magpie / group/deepseek-flash`（1M 上下文）在同机 Apple M4 GPU 上完成从零构建 WebGL2 体素引擎的 73 项端到端评测（按 DeepSeek Flash 高峰价折算：未命中 ¥2/M、缓存读 ¥0.04/M、输出 ¥8/M）。完整报告与真机源码审计见 [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md)。
+
+| 指标 | 标准模式（原生 · R1） | PTC 模式（原生 · R2） | 标准模式 + ACC（R2） |
+|---|---:|---:|---:|
+| 请求头参数 | 默认档位 / 800K 线 | `high` / `maxTokens: 384K` | `high` / `maxTokens: 384K` |
+| 档案 / 独立 CI | 73/73 · **260/261 失败** | 73/73 · 245/245 通过 | 73/73 · **250/250 通过** |
+| 开发墙钟耗时 | `~197 min` | `160.4 min` | **`129.2 min`（较 PTC -19.5%）** |
+| 单步输入 P50 | `410.8K` | `311.1K` | **`282.3K`** |
+| 未缓存 / 输出 | `2.35M / 1.25M` | `1.92M / 1.25M` | **`0.77M / 1.07M`** |
+| 峰价折算费用 | `¥25.04` | `¥19.71` | **`¥16.13`（较 PTC -18.2%）** |
+| 压缩次数与水位 | 2 次被动（`800K→212K+`） | 3 次被动（`550K→136K+`） | **2 次自主**（`545K→61K`、`623K→78K`） |
+| GPU 真减面 / Worker | — | `23.33%` / `1.82×`（6 核） | **`56.02%` / `2.46×–2.97×`（8 核）** |
+| 真机默认入口 `/` | 完整世界 | 仅 `3×3` 调试小平台，地形绕序反转镂空 | **完整流式世界、无镂空**（默认 `fly: false`、鼠标反转） |
+
+> 注：标准模式为 Round 1（未显式传 `reasoningEffort`，按 800K 触发）；PTC 与标准 + ACC 为 Round 2（显式 `high` + `maxTokens: 384000`，按 550K 触发）。单次实跑样本，ACC 另关闭了背面剔除并存在陡坡 AO 偏重等小瑕疵。
+
+![G2 默认入口并排对比：左 PTC 仅 3x3 调试地块 vs 右 ACC 完整流式世界](benchmarks/mc-clone-track-s/assets/compare-g2.png)
+
 ## 安装方式
 
 > 适用环境：DSH `>=0.3.0-rc.2 <0.4.0`（暂不支持 PTC 模式 Preset）

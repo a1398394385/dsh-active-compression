@@ -59,6 +59,26 @@ To keep `v0.4.0` focused and reliable, several research directions are intention
 - **PTC mode not supported yet**: Presets using `@deepseek-ai/dsh-tool-registry-ptc` (Programmatic Tool Calling, exposing only `run_code` at the top level) are not supported for ACC takeover yet; the settings panel marks them as unsupported and blocks switching, and runtime PTC sessions stay on native DSH compaction.
 - **No weight training or external lossless recall yet**: Offline summary-guide optimization (ACON), external memory with `query_memory` recall (ACM), and 25% / 50% / 75% breakpoint-resume regression suites (CompAct-Bench) remain open directions for future iterations.
 
+## Benchmark (MC-Clone v4.2 Track S)
+
+End-to-end 73-task WebGL2 voxel engine build from scratch using `magpie / group/deepseek-flash` (1M context) on Apple M4 GPU (priced at DeepSeek Flash peak rates: uncached ¥2/M, cache read ¥0.04/M, output ¥8/M). Full report, source audit, and screenshots: [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md) (in Chinese).
+
+| Metric | Standard (Native · R1) | PTC (Native · R2) | Standard + ACC (R2) |
+|---|---:|---:|---:|
+| Request config | default effort / 800K | `high` / `maxTokens: 384K` | `high` / `maxTokens: 384K` |
+| Checklist / Independent CI | 73/73 · **260/261 failed** | 73/73 · 245/245 passed | 73/73 · **250/250 passed** |
+| Wall-clock time | `~197 min` | `160.4 min` | **`129.2 min` (-19.5% vs PTC)** |
+| Input tokens P50 | `410.8K` | `311.1K` | **`282.3K`** |
+| Uncached / Output | `2.35M / 1.25M` | `1.92M / 1.25M` | **`0.77M / 1.07M`** |
+| Estimated peak cost | `¥25.04` | `¥19.71` | **`¥16.13` (-18.2% vs PTC)** |
+| Compactions | 2 passive (`800K→212K+`) | 3 passive (`550K→136K+`) | **2 model-driven** (`545K→61K`, `623K→78K`) |
+| GPU reduction / Worker | — | `23.33%` / `1.82×` (6w) | **`56.02%` / `2.46×–2.97×` (8w)** |
+| Default `/` live scene | full world | `3×3` debug tile; inverted winding holes | **full streaming world, solid** (default `fly: false`, inverted mouse) |
+
+> Note: Standard is from Round 1 (no explicit `reasoningEffort`, 800K trigger). PTC and Standard + ACC are from Round 2 (explicit `high` + `maxTokens: 384000`, 550K trigger). Single-run samples; the ACC build also disables back-face culling and shows heavier AO on steep slopes.
+
+![G2 default entry comparison: PTC 3x3 debug tile (left) vs ACC full streaming world (right)](benchmarks/mc-clone-track-s/assets/compare-g2.png)
+
 ## Installation
 
 > Compatibility: DSH `>=0.3.0-rc.2 <0.4.0` (PTC-mode presets are not supported yet)
