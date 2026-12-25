@@ -11,14 +11,14 @@ import {
   SegmentedControl,
   Tag,
   type SettingsFieldState,
-  type SettingsFormActions,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { TokenUnit } from '../plan.ts'
 import { RANGE_MS, summarizeAccRows } from '../summary.ts'
 import type { AccOverviewSnapshot } from '../types.ts'
-import { ACC_CONFIG_GROUPS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
-import type { AccConfigView } from './config-form.ts'
+import { ACC_CONFIG_GROUPS, ACC_TIER_UNIT_FIELDS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
+import type { AccConfigActions, AccConfigView } from './config-form.ts'
 import type { NS } from './locales.ts'
 import {
   cacheMetrics,
@@ -110,21 +110,93 @@ interface FieldRowProps {
   state: SettingsFieldState
   /** token 字段的单位切换状态；不渲染单位按钮时为 undefined。 */
   unitState: SettingsFieldState | undefined
+  /** L1/L2/L3 共享的档位计算单位。 */
+  tierUnit: TokenUnit
   disabled: boolean
-  actions: SettingsFormActions
+  actions: AccConfigActions
   t: Translate
 }
 
+/** 从 L1/L2/L3 单位状态解析当前展示的统一计算方式，默认百分比。 */
+function resolveTierUnit(fields: Record<AccConfigField, SettingsFieldState>): TokenUnit {
+  for (const key of ACC_TIER_UNIT_FIELDS) {
+    const text = fields[key].text
+    if (text === 'fixed' || text === 'percent') return text
+  }
+  return 'percent'
+}
+
+/** L1/L2/L3 统一计算方式切换行：一次原子更新 l1Unit、l2Unit、l3Unit。 */
+function TierUnitRow({
+  tierUnit,
+  overridden,
+  disabled,
+  actions,
+  t,
+}: {
+  tierUnit: TokenUnit
+  overridden: boolean
+  disabled: boolean
+  actions: AccConfigActions
+  t: Translate
+}) {
+  const id = 'acc-config-tierUnit'
+  return (
+    <div className={css.row} data-acc-field="tierUnit">
+      <div className={css.rowText}>
+        <span className={css.labelLine}>
+          <span className={css.rowLabel}>{t('fieldTierUnitLabel')}</span>
+          {overridden ? (
+            <span className={css.override}>
+              <Tag tone="neutral">{t('fieldOverridden')}</Tag>
+              <button
+                type="button"
+                className={css.reset}
+                disabled={disabled}
+                onClick={() => { actions.resetMany(ACC_TIER_UNIT_FIELDS) }}
+              >
+                {t('fieldReset')}
+              </button>
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <div className={css.rowControl}>
+        <SegmentedControl
+          id={id}
+          value={tierUnit}
+          options={[
+            { value: 'percent', label: t('choiceTierUnitPercent') },
+            { value: 'fixed', label: t('choiceTierUnitFixed') },
+          ]}
+          onChange={(next) => {
+            actions.editMany(ACC_TIER_UNIT_FIELDS.map(field => [field, next] as const))
+          }}
+          label={t('fieldTierUnitLabel')}
+          disabled={disabled}
+        />
+      </div>
+    </div>
+  )
+}
+
 /** 一行设置项：左侧标签与说明，右侧控件，行间以细线分隔。 */
-function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps) {
+function FieldRow({ def, state, unitState, tierUnit, disabled, actions, t }: FieldRowProps) {
   const id = `acc-config-${def.field}`
   const hintId = `${id}-hint`
-  const unitField = def.kind === 'number' ? def.unitField : undefined
-  const unit = unitField === undefined ? undefined : unitState?.text === 'fixed' ? 'fixed' : 'percent'
-  const unitKey = unitField === undefined ? FIELD_UNITS[def.field] : undefined
+  const sharedTierUnit = def.kind === 'number' && def.sharedTierUnit === true
+  const unitField = def.kind === 'number' && !sharedTierUnit ? def.unitField : undefined
+  const unit: TokenUnit | undefined = sharedTierUnit
+    ? tierUnit
+    : unitField === undefined
+      ? undefined
+      : unitState?.text === 'fixed' ? 'fixed' : 'percent'
+  const unitKey: UnitKey | undefined = sharedTierUnit
+    ? (tierUnit === 'fixed' ? 'unitKT' : 'unitPercent')
+    : unitField === undefined ? FIELD_UNITS[def.field] : undefined
   // 空输入框用内置默认值作提示；带单位字段跟随当前单位。
   const placeholder = def.kind === 'number' ? String(def.defaults[unit ?? 'percent']) : undefined
-  const message = state.invalid ? t('fieldInvalid') : t(def.hintKey)
+  const message = state.invalid ? t('fieldInvalid') : def.hintKey === undefined ? undefined : t(def.hintKey)
   const segmented = def.kind === 'choice'
     ? def.choices
     : def.kind === 'boolean'
@@ -155,7 +227,7 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
             </span>
           ) : null}
         </span>
-        <span id={hintId} className={css.rowHint} title={message}>{message}</span>
+        {message === undefined ? null : <span id={hintId} className={css.rowHint}>{message}</span>}
       </div>
       <div className={css.rowControl}>
         {segmented !== undefined
@@ -177,7 +249,7 @@ function FieldRow({ def, state, unitState, disabled, actions, t }: FieldRowProps
                 type="text"
                 {...def.kind === 'number' ? { inputMode: 'numeric' as const } : {}}
                 {...state.invalid ? { 'aria-invalid': true } : {}}
-                aria-describedby={hintId}
+                {...message === undefined ? {} : { 'aria-describedby': hintId }}
                 placeholder={placeholder}
                 value={state.text}
                 disabled={disabled}
@@ -268,6 +340,8 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
   const hasSupportedPresets = snapshot !== null && snapshot.presets.some(p => p.unsupportedReason === undefined)
   const canToggleAll = snapshot !== null && snapshot.writable && !busy && (nextEnableAcc ? hasSupportedPresets : snapshot.presets.length > 0)
   const fieldDisabled = !config.shell.available || !config.shell.writable || config.shell.saving
+  const tierUnit = resolveTierUnit(config.fields)
+  const tierUnitOverridden = ACC_TIER_UNIT_FIELDS.some(field => config.fields[field].overridden)
   const displayCurrency = snapshot?.currency ?? 'CNY'
   const displayExchangeRate = snapshot?.usdExchangeRate ?? 7
   const negNetCost = isNegativeDisplayCost(summary.totalNetSavedCost, displayCurrency, displayExchangeRate)
@@ -300,12 +374,22 @@ export function AccSettingsSection({ useAccOverview, useAccConfig, load, toggleA
               {ACC_CONFIG_GROUPS.map(group => (
                 <section key={group.id} className={css.group}>
                   <h4 className={css.groupTitle}>{t(group.titleKey)}</h4>
+                  {group.id === 'tiers' ? (
+                    <TierUnitRow
+                      tierUnit={tierUnit}
+                      overridden={tierUnitOverridden}
+                      disabled={fieldDisabled}
+                      actions={config.actions}
+                      t={t}
+                    />
+                  ) : null}
                   {group.fields.map(def => (
                     <FieldRow
                       key={def.field}
                       def={def}
                       state={config.fields[def.field]}
                       unitState={def.kind === 'number' && def.unitField !== undefined ? config.fields[def.unitField] : undefined}
+                      tierUnit={tierUnit}
                       disabled={fieldDisabled}
                       actions={config.actions}
                       t={t}

@@ -49,13 +49,18 @@ export type AccConfigField =
 interface AccFieldBase {
   readonly field: AccConfigField
   readonly labelKey: AccCompactionLocaleKey
-  readonly hintKey: AccCompactionLocaleKey
+  readonly hintKey?: AccCompactionLocaleKey
 }
+
+/** 共享同一计量方式的档位单位字段。 */
+export const ACC_TIER_UNIT_FIELDS = ['l1Unit', 'l2Unit', 'l3Unit'] as const
 
 /** 数字输入字段；token 类字段额外带一个单位切换字段。 */
 export interface AccNumberField extends AccFieldBase {
   readonly kind: 'number'
   readonly unitField?: AccConfigField
+  /** 为 true 时该字段随档位统一计量方式展示只读单位，不渲染独立切换按钮。 */
+  readonly sharedTierUnit?: boolean
   /** 该字段的内置默认值；单位切换为 K 时取 fixed，其余取 percent。 */
   readonly defaults: Readonly<Record<TokenUnit, number>>
 }
@@ -93,7 +98,7 @@ export type AccConfigFieldDef = AccNumberField | AccTextField | AccChoiceField |
 
 /** 配置区的一个分组。 */
 export interface AccConfigGroupDef {
-  readonly id: 'units' | 'budget' | 'tail' | 'guard' | 'image'
+  readonly id: 'display' | 'context' | 'tiers' | 'budget' | 'archive' | 'tail' | 'image'
   readonly titleKey: AccCompactionLocaleKey
   readonly fields: readonly AccConfigFieldDef[]
 }
@@ -101,14 +106,13 @@ export interface AccConfigGroupDef {
 /** 配置区的分组与字段顺序。 */
 export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
   {
-    id: 'units',
-    titleKey: 'groupUnits',
+    id: 'display',
+    titleKey: 'groupDisplay',
     fields: [
       {
         field: 'sessionPanelSection',
         kind: 'boolean',
         labelKey: 'fieldSessionPanelSectionLabel',
-        hintKey: 'fieldSessionPanelSectionHint',
         trueLabelKey: 'choiceImageOn',
         falseLabelKey: 'choiceImageOff',
       },
@@ -116,12 +120,44 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         field: 'pricingRegion',
         kind: 'choice',
         labelKey: 'fieldPricingRegionLabel',
-        hintKey: 'fieldPricingRegionHint',
         choices: [
           { value: 'domestic', labelKey: 'choicePricingDomestic' },
           { value: 'overseas', labelKey: 'choicePricingOverseas' },
         ],
       },
+    ],
+  },
+  {
+    id: 'context',
+    titleKey: 'groupContext',
+    fields: [
+      {
+        field: 'referenceWindowCap',
+        kind: 'number',
+        defaults: defaultsOf('referenceWindowCap'),
+        labelKey: 'fieldReferenceWindowCapLabel',
+        hintKey: 'fieldReferenceWindowCapHint',
+      },
+    ],
+  },
+  {
+    id: 'tiers',
+    titleKey: 'groupTiers',
+    fields: [
+      { field: 'l1', kind: 'number', unitField: 'l1Unit', sharedTierUnit: true, defaults: defaultsOf('l1'), labelKey: 'fieldL1Label', hintKey: 'fieldL1Hint' },
+      { field: 'l2', kind: 'number', unitField: 'l2Unit', sharedTierUnit: true, defaults: defaultsOf('l2'), labelKey: 'fieldL2Label', hintKey: 'fieldL2Hint' },
+      { field: 'l3', kind: 'number', unitField: 'l3Unit', sharedTierUnit: true, defaults: defaultsOf('l3'), labelKey: 'fieldL3Label', hintKey: 'fieldL3Hint' },
+    ],
+  },
+  {
+    id: 'budget',
+    titleKey: 'groupBudget',
+    fields: [
+      { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
+      { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
+      { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', defaults: defaultsOf('summaryBudgetMax'), labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },
+      { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', defaults: defaultsOf('zoneLimitRatio'), labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
+      { field: 'manifestRenderBudget', kind: 'number', defaults: defaultsOf('manifestRenderBudget'), labelKey: 'fieldManifestRenderBudgetLabel', hintKey: 'fieldManifestRenderBudgetHint' },
       {
         field: 'thinkingMode',
         kind: 'choice',
@@ -132,22 +168,12 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
           { value: 'with-tools', labelKey: 'choiceThinkingWithTools' },
         ],
       },
-      { field: 'l1', kind: 'number', unitField: 'l1Unit', defaults: defaultsOf('l1'), labelKey: 'fieldL1Label', hintKey: 'fieldL1Hint' },
-      { field: 'l2', kind: 'number', unitField: 'l2Unit', defaults: defaultsOf('l2'), labelKey: 'fieldL2Label', hintKey: 'fieldL2Hint' },
-      { field: 'l3', kind: 'number', unitField: 'l3Unit', defaults: defaultsOf('l3'), labelKey: 'fieldL3Label', hintKey: 'fieldL3Hint' },
     ],
   },
   {
-    id: 'budget',
-    titleKey: 'groupBudget',
+    id: 'archive',
+    titleKey: 'groupArchive',
     fields: [
-      {
-        field: 'referenceWindowCap',
-        kind: 'number',
-        defaults: defaultsOf('referenceWindowCap'),
-        labelKey: 'fieldReferenceWindowCapLabel',
-        hintKey: 'fieldReferenceWindowCapHint',
-      },
       {
         field: 'losslessToolArchive',
         kind: 'boolean',
@@ -163,26 +189,15 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         labelKey: 'fieldIngressOffloadTokensLabel',
         hintKey: 'fieldIngressOffloadTokensHint',
       },
-      { field: 'target', kind: 'number', unitField: 'targetUnit', defaults: defaultsOf('target'), labelKey: 'fieldTargetLabel', hintKey: 'fieldTargetHint' },
-      { field: 'minCompress', kind: 'number', unitField: 'minCompressUnit', defaults: defaultsOf('minCompress'), labelKey: 'fieldMinCompressLabel', hintKey: 'fieldMinCompressHint' },
-      { field: 'summaryBudgetMax', kind: 'number', unitField: 'summaryBudgetMaxUnit', defaults: defaultsOf('summaryBudgetMax'), labelKey: 'fieldSummaryBudgetMaxLabel', hintKey: 'fieldSummaryBudgetMaxHint' },
-      { field: 'manifestRenderBudget', kind: 'number', defaults: defaultsOf('manifestRenderBudget'), labelKey: 'fieldManifestRenderBudgetLabel', hintKey: 'fieldManifestRenderBudgetHint' },
     ],
   },
   {
     id: 'tail',
     titleKey: 'groupTail',
     fields: [
-      { field: 'tailTurns', kind: 'number', defaults: defaultsOf('tailTurns'), labelKey: 'fieldTailTurnsLabel', hintKey: 'fieldTailTurnsHint' },
-      { field: 'tailTokens', kind: 'number', unitField: 'tailTokensUnit', defaults: defaultsOf('tailTokens'), labelKey: 'fieldTailTokensLabel', hintKey: 'fieldTailTokensHint' },
+      { field: 'tailTurns', kind: 'number', defaults: defaultsOf('tailTurns'), labelKey: 'fieldTailTurnsLabel' },
+      { field: 'tailTokens', kind: 'number', unitField: 'tailTokensUnit', defaults: defaultsOf('tailTokens'), labelKey: 'fieldTailTokensLabel' },
       { field: 'tailUserMessages', kind: 'number', defaults: defaultsOf('tailUserMessages'), labelKey: 'fieldTailUserMessagesLabel', hintKey: 'fieldTailUserMessagesHint' },
-    ],
-  },
-  {
-    id: 'guard',
-    titleKey: 'groupGuard',
-    fields: [
-      { field: 'zoneLimitRatio', kind: 'number', unitField: 'zoneLimitUnit', defaults: defaultsOf('zoneLimitRatio'), labelKey: 'fieldZoneLimitRatioLabel', hintKey: 'fieldZoneLimitRatioHint' },
     ],
   },
   {
@@ -202,7 +217,6 @@ export const ACC_CONFIG_GROUPS: readonly AccConfigGroupDef[] = [
         kind: 'number',
         defaults: { percent: ACC_IMAGE_DEFAULTS.maxDimension, fixed: ACC_IMAGE_DEFAULTS.maxDimension },
         labelKey: 'fieldImageMaxDimensionLabel',
-        hintKey: 'fieldImageMaxDimensionHint',
       },
       {
         field: 'imageTargetKB',

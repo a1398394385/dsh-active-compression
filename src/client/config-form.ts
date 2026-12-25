@@ -16,6 +16,14 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ACC_CONFIG_FIELDS, type AccConfigField, type AccConfigFieldDef } from './config-fields.ts'
 
+/** 配置表单的扩展动作：在标准单字段动作外支持一次原子批量修改与重置。 */
+export interface AccConfigActions extends SettingsFormActions {
+  /** 同步写入多个字段后一次性提交。 */
+  editMany: (entries: ReadonlyArray<readonly [AccConfigField, string]>) => void
+  /** 同步重置多个字段后一次性提交。 */
+  resetMany: (fields: readonly AccConfigField[]) => void
+}
+
 /** 配置区渲染所需的全部状态。 */
 export interface AccConfigView {
   /** 设置服务是否服务本条目：未挂载设置服务时为 `unavailable`。 */
@@ -25,7 +33,7 @@ export interface AccConfigView {
   /** 每个字段的草稿与校验状态。 */
   fields: Record<AccConfigField, SettingsFieldState>
   /** 编辑、重置、保存与丢弃动作。 */
-  actions: SettingsFormActions
+  actions: AccConfigActions
 }
 
 /** 本条目在 profile 里的候选 id：插件自带 patch 的条目 id，加 bundle 名兜底。 */
@@ -55,11 +63,13 @@ export interface ConfigFormsFace {
   get(entryId: string): SettingsFormScope<AccConfigSection>
 }
 
-const NOOP_ACTIONS: SettingsFormActions = {
+const NOOP_ACTIONS: AccConfigActions = {
   edit: () => {},
   resetField: () => {},
   save: () => {},
   discard: () => {},
+  editMany: () => {},
+  resetMany: () => {},
 }
 
 const SHELL_UNAVAILABLE: SettingsFormShell = {
@@ -192,7 +202,7 @@ export function attachConfigForm(store: SnapshotStore<AccConfigView>, forms: Con
     const created = new SettingsFormModel<AccConfigSection>(forms.get(served), ACC_CONFIG_FIELDS.map(specFor))
     model = created
     const rawActions = created.actions()
-    const autoActions: SettingsFormActions = {
+    const autoActions: AccConfigActions = {
       ...rawActions,
       edit: (field, value) => {
         rawActions.edit(field, value)
@@ -202,6 +212,14 @@ export function attachConfigForm(store: SnapshotStore<AccConfigView>, forms: Con
       },
       resetField: (field) => {
         rawActions.resetField(field)
+        commit()
+      },
+      editMany: (entries) => {
+        for (const [field, value] of entries) rawActions.edit(field, value)
+        commit()
+      },
+      resetMany: (fields) => {
+        for (const field of fields) rawActions.resetField(field)
         commit()
       },
     }

@@ -584,30 +584,35 @@ describe('active-compression client settings & stats section', () => {
     const { ctx, injected } = await setupClient(overview, toggle, makeConfigForms({}, async () => true))
     renderSection(ctx, injected)
 
-    await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
+    await waitFor(() => { expect(screen.getByLabelText('Activation line (L1)')).toBeTruthy() })
     const placeholderOf = (label: string): string | null =>
       (screen.getByLabelText(label) as HTMLInputElement).getAttribute('placeholder')
 
-    expect(placeholderOf('Activation line (l1)')).toBe('25')
-    expect(placeholderOf('Pressure line (l2)')).toBe('50')
-    expect(placeholderOf('Ultimatum line (l3)')).toBe('80')
-    expect(placeholderOf('Verbatim ceiling')).toBe('10')
-    expect(placeholderOf('Minimum fold')).toBe('15')
+    expect(placeholderOf('Activation line (L1)')).toBe('25')
+    expect(placeholderOf('Pressure line (L2)')).toBe('50')
+    expect(placeholderOf('Ultimatum line (L3)')).toBe('80')
+    expect(placeholderOf('Verbatim keep ceiling')).toBe('10')
+    expect(placeholderOf('Minimum fold size')).toBe('15')
     expect(placeholderOf('Summary budget cap')).toBe('1')
-    expect(placeholderOf('Reference window cap')).toBe('0')
+    expect(placeholderOf('Custom total context size')).toBe('0')
     expect(placeholderOf('Ingress offload threshold')).toBe('4000')
     expect(placeholderOf('Manifest render budget')).toBe('12000')
-    expect(placeholderOf('Tail turns')).toBe('4')
-    expect(placeholderOf('Tail tokens')).toBe('1')
-    expect(placeholderOf('Tail user messages')).toBe('20')
-    expect(placeholderOf('Zone limit')).toBe('35')
+    expect(placeholderOf('Protected tail turns')).toBe('4')
+    expect(placeholderOf('Protected tail tokens')).toBe('1')
+    expect(placeholderOf('Protected user messages')).toBe('20')
+    expect(placeholderOf('Compression zone limit')).toBe('35')
     expect(placeholderOf('Max long edge')).toBe('1568')
     expect(placeholderOf('Target size')).toBe('200')
     expect(placeholderOf('Hard size cap')).toBe('350')
 
-    // 切到 K 后，提示值换成该单位的内置默认值。
-    fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
-    await waitFor(() => { expect(placeholderOf('Activation line (l1)')).toBe('200') })
+    // 切到 K 后，L1/L2/L3 三者提示值同步换成固定值内置默认。
+    const tierUnitRow = document.querySelector('[data-acc-field="tierUnit"]') as HTMLElement
+    fireEvent.click(within(tierUnitRow).getByRole('tab', { name: 'Fixed (K)' }))
+    await waitFor(() => {
+      expect(placeholderOf('Activation line (L1)')).toBe('200')
+      expect(placeholderOf('Pressure line (L2)')).toBe('400')
+      expect(placeholderOf('Ultimatum line (L3)')).toBe('600')
+    })
   })
 
   it('renders every compaction parameter and saves staged edits as one mutation', async () => {
@@ -619,37 +624,50 @@ describe('active-compression client settings & stats section', () => {
     const { ctx, injected } = await setupClient(overview, toggle, configForms)
     renderSection(ctx, injected)
 
-    await waitFor(() => { expect(screen.getByLabelText('Activation line (l1)')).toBeTruthy() })
+    await waitFor(() => { expect(screen.getByLabelText('Activation line (L1)')).toBeTruthy() })
     const fields = Array.from(document.querySelectorAll('[data-acc-field]'))
-    expect(fields).toHaveLength(21)
-    expect(fields[0]?.getAttribute('data-acc-field')).toBe('sessionPanelSection')
-    expect(fields[1]?.getAttribute('data-acc-field')).toBe('pricingRegion')
-    expect(fields[2]?.getAttribute('data-acc-field')).toBe('thinkingMode')
-    const guardGroup = screen.getByRole('heading', { name: 'Forcing & guards' }).closest('section') as HTMLElement
-    expect(guardGroup.querySelector('[data-acc-field="milestoneSteps"]')).toBeNull()
-    expect(guardGroup.querySelector('[data-acc-field="idleColdCacheMinutes"]')).toBeNull()
-    expect(guardGroup.querySelector('[data-acc-field="zoneLimitRatio"]')).toBeTruthy()
-    expect(screen.getByText('Crossing it starts step-based periodic and pressure checks between l2 and l3.')).toBeTruthy()
-    const budgetGroup = screen.getByRole('heading', { name: 'Compression budget' }).closest('section') as HTMLElement
-    const budgetFields = Array.from(budgetGroup.querySelectorAll('[data-acc-field]')) as HTMLElement[]
-    const firstBudgetField = budgetFields[0]!
-    expect(firstBudgetField.getAttribute('data-acc-field')).toBe('referenceWindowCap')
-    expect(within(firstBudgetField).getByText('K tokens')).toBeTruthy()
-    expect(budgetFields[1]?.getAttribute('data-acc-field')).toBe('losslessToolArchive')
-    expect(budgetFields[2]?.getAttribute('data-acc-field')).toBe('ingressOffloadTokens')
-    expect(within(budgetFields[2]!).getByText('tokens')).toBeTruthy()
+    expect(fields).toHaveLength(22)
+
+    const displayGroup = screen.getByRole('heading', { name: 'Display & billing' }).closest('section') as HTMLElement
+    const displayFields = Array.from(displayGroup.querySelectorAll('[data-acc-field]')).map(el => el.getAttribute('data-acc-field'))
+    expect(displayFields).toEqual(['sessionPanelSection', 'pricingRegion'])
+
+    const contextGroup = screen.getByRole('heading', { name: 'Context baseline' }).closest('section') as HTMLElement
+    const contextFields = Array.from(contextGroup.querySelectorAll('[data-acc-field]')) as HTMLElement[]
+    expect(contextFields.map(el => el.getAttribute('data-acc-field'))).toEqual(['referenceWindowCap'])
+    expect(within(contextFields[0]!).getByText('K tokens')).toBeTruthy()
+    expect(within(contextFields[0]!).getByText(/Applies to all % parameters/)).toBeTruthy()
+
+    const tiersGroup = screen.getByRole('heading', { name: 'Trigger tiers (L1 / L2 / L3)' }).closest('section') as HTMLElement
+    const tiersFields = Array.from(tiersGroup.querySelectorAll('[data-acc-field]')) as HTMLElement[]
+    expect(tiersFields.map(el => el.getAttribute('data-acc-field'))).toEqual(['tierUnit', 'l1', 'l2', 'l3'])
     expect(document.querySelector('[data-acc-field="l3"] button[aria-label="L3 cap"]')).toBeTruthy()
+
+    const budgetGroup = screen.getByRole('heading', { name: 'Budget & strategy' }).closest('section') as HTMLElement
+    expect(budgetGroup.querySelector('[data-acc-field="zoneLimitRatio"]')).toBeTruthy()
+    expect(budgetGroup.querySelector('[data-acc-field="thinkingMode"]')).toBeTruthy()
+
+    const archiveGroup = screen.getByRole('heading', { name: 'Tool archive & offload' }).closest('section') as HTMLElement
+    const archiveFields = Array.from(archiveGroup.querySelectorAll('[data-acc-field]')) as HTMLElement[]
+    expect(archiveFields.map(el => el.getAttribute('data-acc-field'))).toEqual(['losslessToolArchive', 'ingressOffloadTokens'])
+    expect(within(archiveFields[1]!).getByText('tokens')).toBeTruthy()
 
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
-    fireEvent.change(screen.getByLabelText('Activation line (l1)'), { target: { value: '200' } })
+    fireEvent.change(screen.getByLabelText('Activation line (L1)'), { target: { value: '200' } })
     await waitFor(() => {
       expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['l1'], value: 200 }], 3)
     }, { timeout: 1_500 })
 
-    fireEvent.click(document.querySelector('[data-acc-field="l1"] button[aria-label="Unit"]') as HTMLButtonElement)
+    // 切换档位计算方式时，一次原子提交同步写入 l1Unit/l2Unit/l3Unit。
+    const tierUnitRow = document.querySelector('[data-acc-field="tierUnit"]') as HTMLElement
+    fireEvent.click(within(tierUnitRow).getByRole('tab', { name: 'Percent (%)' }))
     await waitFor(() => {
-      expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['l1Unit'], value: 'percent' }], 3)
+      expect(mutate).toHaveBeenLastCalledWith([
+        { op: 'set', path: ['l1Unit'], value: 'percent' },
+        { op: 'set', path: ['l2Unit'], value: 'percent' },
+        { op: 'set', path: ['l3Unit'], value: 'percent' },
+      ], 3)
     })
 
     const imageField = document.querySelector('[data-acc-field="imageCompression"]') as HTMLElement
@@ -864,7 +882,7 @@ describe('active-compression client settings & stats section', () => {
     })
   })
 
-  it('switches each token field unit independently', async () => {
+  it('keeps L1/L2/L3 units synchronized while allowing other token fields to switch independently', async () => {
     const overview = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
     const toggle = vi.fn(async () => ({ ok: true as const, value: makeSnapshot() }))
     const configForms = makeConfigForms({ l1: 15, l1Unit: 'fixed' }, async () => true)
@@ -872,22 +890,34 @@ describe('active-compression client settings & stats section', () => {
     const { ctx, injected } = await setupClient(overview, toggle, configForms)
     renderSection(ctx, injected)
 
-    const unitButton = (field: string): HTMLButtonElement =>
-      document.querySelector(`[data-acc-field="${field}"] button[aria-label="Unit"]`) as HTMLButtonElement
-    await waitFor(() => { expect(unitButton('l1').textContent).toBe('K') })
-    for (const field of ['l2', 'l3', 'target', 'minCompress', 'summaryBudgetMax', 'tailTokens']) {
-      expect(unitButton(field).textContent).toBe('%')
+    const unitButton = (field: string): HTMLButtonElement | null =>
+      document.querySelector(`[data-acc-field="${field}"] button[aria-label="Unit"]`)
+
+    // L1/L2/L3 不再渲染独立单位按钮，三者统一展示当前档位单位。
+    await waitFor(() => {
+      for (const field of ['l1', 'l2', 'l3']) {
+        expect(unitButton(field)).toBeNull()
+        const row = document.querySelector(`[data-acc-field="${field}"]`) as HTMLElement
+        expect(within(row).getByText('K tokens')).toBeTruthy()
+      }
+    })
+    for (const field of ['target', 'minCompress', 'summaryBudgetMax', 'tailTokens', 'zoneLimitRatio']) {
+      expect(unitButton(field)?.textContent).toBe('%')
     }
 
-    fireEvent.click(unitButton('l1'))
+    const tierUnitRow = document.querySelector('[data-acc-field="tierUnit"]') as HTMLElement
+    fireEvent.click(within(tierUnitRow).getByRole('tab', { name: 'Percent (%)' }))
     await waitFor(() => {
-      expect(unitButton('l1').textContent).toBe('%')
-      expect(unitButton('target').textContent).toBe('%')
+      for (const field of ['l1', 'l2', 'l3']) {
+        const row = document.querySelector(`[data-acc-field="${field}"]`) as HTMLElement
+        expect(within(row).getByText('%')).toBeTruthy()
+      }
+      expect(unitButton('target')?.textContent).toBe('%')
     })
-    expect(unitButton('zoneLimitRatio').textContent).toBe('%')
-    fireEvent.click(unitButton('zoneLimitRatio'))
+
+    fireEvent.click(unitButton('zoneLimitRatio') as HTMLButtonElement)
     await waitFor(() => {
-      expect(unitButton('zoneLimitRatio').textContent).toBe('K')
+      expect(unitButton('zoneLimitRatio')?.textContent).toBe('K')
     })
     expect(document.querySelector('[role="tooltip"]')).toBeTruthy()
   })
