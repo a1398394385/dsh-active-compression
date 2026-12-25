@@ -365,14 +365,10 @@ describe('escalation', () => {
     await h.say(agent, 'still here')
     await h.say(agent, 'now')
 
-    const hints = hintsOf(agent.session)
-    // 通牒两条（提示与清单）；每个强制 step 各两条，压缩成功后的请求不再注入。
-    expect(hints).toHaveLength(12)
-    expect(hints[0]).toContain('tier=L3')
-    expect(hints[2]).toContain(FORCED_COMPRESSION_INSTRUCTION)
-    expect(hints[3]).toMatch(/^\[context-status\] tier=/)
-    expect(hints[4]).toContain(FORCED_COMPRESSION_INSTRUCTION)
-    expect(hints[6]).toContain(FORCED_COMPRESSION_INSTRUCTION)
+    // 强压提示在压缩前确实已注入；强压提交后旧提示（含强压指令与旧清单）全部从 surface 清理，新摘要已落位。
+    expect(loggedHints(agent.session).filter(text => text.includes(FORCED_COMPRESSION_INSTRUCTION)).length).toBeGreaterThan(0)
+    expect(hintsOf(agent.session)).toEqual([])
+    expect(agent.session.deriveMessages().some(message => message.source.kind === 'acc-summary')).toBe(true)
     const [first, compress, second] = callsOf(agent.session)
     expect(first).toMatchObject({ callId: 'e1', code: 'ACC_FORCED_ROUND' })
     expect(first?.text).toContain('Level-3 forced round')

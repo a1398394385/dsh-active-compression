@@ -210,6 +210,9 @@ export function planWrites(
   // 部分结果被压、部分保留的调用方必须留下，被压的结果换成残桩。
   const callersToRemove = new Set<SessionSeq>()
   const knownCalls = new Set<string>()
+  const protectedSeqs = new Set(
+    view.entries.filter((_, index) => view.protectedIndices.has(index)).map(entry => entry.node.seq),
+  )
   for (const [index, entry] of view.entries.entries()) {
     if (entry.message.role !== 'assistant') continue
     for (const block of entry.message.content) {
@@ -229,6 +232,8 @@ export function planWrites(
       const result = resultsByCall.get(block.id)
       // 结果尚未落盘的调用（例如正在执行的 compress_context）不能当成“结果已经离开”。
       if (result === undefined) return false
+      // 旧残桩不进候选清单，因此不会因 targets 命中；若它与调用方都在保护区外，整组离开时不应被残桩自身锁住。
+      if (result.node.stub) return !protectedSeqs.has(result.node.seq) && !protectedSeqs.has(entry.node.seq)
       return result.blocks.every(item => targets.has(blockId(item.ref.seq, item.ref.part)))
     })
     if (rest.every(block => block.type === 'tool-call') && resultsLeave) callersToRemove.add(entry.node.seq)
@@ -284,7 +289,10 @@ export function planWrites(
       continue
     }
     // 冻结区里不持有块的节点（旧摘要、提示、原生检查点）整节点移除；system 节点不动。
-    if (dropped.length > 0 || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
+    // acc-hint 描述的是写入前上下文/清单状态且从不成为候选块，压缩完成后旧提示（尤其强压指令）已过期；
+    // 下一步 pre-step 会按压缩后的新状态重新注入所需提示，因此旧 acc-hint 不论在 zoneEdge 前后都整节点移除。
+    const isStaleHint = entry.message.source.kind === 'acc-hint' && entry.message.role !== 'system'
+    if (dropped.length > 0 || isStaleHint || (inFrozen && entry.blocks.length === 0 && entry.message.role !== 'system')) {
       removed.add(entry.node.seq)
       if (entry.summary) {
         supersedes.push(entry.node.seq)
