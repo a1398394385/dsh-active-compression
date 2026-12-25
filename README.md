@@ -56,11 +56,12 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 为了保持插件轻量、稳定，我们在当前版本（`v0.4.0`）有意把以下方向留在包外，作为后续演进空间：
 
 - **仅覆盖主会话**：子代理会话本身已具备天然的分支隔离能力，不接入 ACC，交由宿主原有机制管理。
+- **暂不支持 PTC 模式**：使用 `@deepseek-ai/dsh-tool-registry-ptc`（Programmatic Tool Calling，顶层仅暴露 `run_code`）的 Preset 暂不支持 ACC 接管；设置面板会将其标记为不支持并阻止切换，运行期遇到 PTC 会话自动保持 DSH 原生压缩。
 - **不做权重微调与外部无损召回**：ACON 式的离线摘要指南优化、ACM 式的外部存储与 `query_memory` 召回，以及 CompAct-Bench 式的 25% / 50% / 75% 断点续跑回归评测，均列为后续探索方向。
 
 ## 安装方式
 
-> 适用环境：DSH `>=0.3.0-rc.2 <0.4.0`
+> 适用环境：DSH `>=0.3.0-rc.2 <0.4.0`（暂不支持 PTC 模式 Preset）
 
 ### 方式一：从 npm 安装（推荐）
 

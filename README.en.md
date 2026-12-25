@@ -56,11 +56,12 @@ Here is what we drew from the literature and how it translates into our design:
 To keep `v0.4.0` focused and reliable, several research directions are intentionally left outside the package for now:
 
 - **Primary sessions only**: Subagent sessions already provide natural branch isolation in DSH and stay on their own compaction composition.
+- **PTC mode not supported yet**: Presets using `@deepseek-ai/dsh-tool-registry-ptc` (Programmatic Tool Calling, exposing only `run_code` at the top level) are not supported for ACC takeover yet; the settings panel marks them as unsupported and blocks switching, and runtime PTC sessions stay on native DSH compaction.
 - **No weight training or external lossless recall yet**: Offline summary-guide optimization (ACON), external memory with `query_memory` recall (ACM), and 25% / 50% / 75% breakpoint-resume regression suites (CompAct-Bench) remain open directions for future iterations.
 
 ## Installation
 
-> Compatibility: DSH `>=0.3.0-rc.2 <0.4.0`
+> Compatibility: DSH `>=0.3.0-rc.2 <0.4.0` (PTC-mode presets are not supported yet)
 
 ### Option 1: Install from npm (recommended)
 
