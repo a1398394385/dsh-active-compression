@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <radialGradient id="bg-glow-l" cx="0.16" cy="0.12" r="0.58">
+      <stop offset="0%" stop-color="#1E3A5F" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bg-glow-r" cx="0.86" cy="0.88" r="0.55">
+      <stop offset="0%" stop-color="#0F4C46" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="acc-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="card-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#11192D"/>
+      <stop offset="100%" stop-color="#0E1526"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1280" height="720" fill="#0B1020"/>
+  <rect x="0" y="0" width="1280" height="720" fill="url(#bg-glow-l)"/>
+  <rect x="0" y="0" width="1280" height="720" fill="url(#bg-glow-r)"/>
+
+  <!-- Header -->
+  <g id="header">
+    <text x="64" y="68" font-size="30" font-weight="700" fill="#E2E8F0" letter-spacing="-0.4">dsh-active-compression</text>
+    <text x="418" y="68" font-size="22" font-weight="400" fill="#64748B">·</text>
+    <text x="440" y="67" font-size="22" font-weight="600" fill="#38BDF8">600K 基准实测对照</text>
+    <text x="64" y="96" font-size="13.5" fill="#94A3B8">同一模型 magpie / group/deepseek-flash · 1M 上下文 · 384K max output · reasoningEffort: high</text>
+
+    <rect x="976" y="42" width="240" height="52" rx="10" fill="#131D33" stroke="#334155" stroke-width="1"/>
+    <text x="1096" y="63" font-size="10.5" fill="#64748B" text-anchor="middle" letter-spacing="0.6">ACC THRESHOLDS (FIXED)</text>
+    <text x="1096" y="83" font-size="13.5" font-weight="600" fill="#7DD3FC" text-anchor="middle">L1 200K · L2 400K · L3 600K</text>
+  </g>
+
+  <!-- Left Card: MC-Clone v4.2 Track S -->
+  <g id="card-mc">
+    <rect x="64" y="122" width="560" height="366" rx="14" fill="url(#card-bg)" stroke="#24324D" stroke-width="1.2"/>
+    <rect x="88" y="144" width="6" height="16" rx="3" fill="#38BDF8"/>
+    <text x="104" y="157" font-size="15" font-weight="600" fill="#E2E8F0">MC-Clone v4.2 Track S</text>
+    <text x="600" y="156" font-size="11.5" fill="#64748B" text-anchor="end">73 项端到端 · Apple M4 GPU</text>
+
+    <!-- 3 KPI pills -->
+    <g id="mc-kpis">
+      <rect x="88" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#1E3A5F" stroke-width="1"/>
+      <text x="168" y="208" font-size="25" font-weight="700" fill="#34D399" text-anchor="middle">-19.5%</text>
+      <text x="168" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">耗时 129.2m vs 160.4m</text>
+
+      <rect x="264" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#1E3A5F" stroke-width="1"/>
+      <text x="344" y="208" font-size="25" font-weight="700" fill="#38BDF8" text-anchor="middle">-18.2%</text>
+      <text x="344" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">成本 ¥16.13 vs ¥19.71</text>
+
+      <rect x="440" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#1E3A5F" stroke-width="1"/>
+      <text x="520" y="208" font-size="25" font-weight="700" fill="#FCD34D" text-anchor="middle">56.0%</text>
+      <text x="520" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">GPU 减面 (PTC 23.3%)</text>
+    </g>
+
+    <!-- Legend -->
+    <rect x="88" y="264" width="10" height="10" rx="2" fill="url(#acc-bar)"/>
+    <text x="104" y="273" font-size="11" fill="#CBD5E1">标准 + ACC</text>
+    <rect x="188" y="264" width="10" height="10" rx="2" fill="#475569"/>
+    <text x="204" y="273" font-size="11" fill="#94A3B8">原版 PTC (原生压缩)</text>
+
+    <!-- Horizontal comparison bars (lower is better) -->
+    <!-- Row 1: Uncached Input -->
+    <text x="88" y="305" font-size="12" fill="#CBD5E1">未缓存输入</text>
+    <text x="600" y="305" font-size="11.5" font-weight="600" fill="#34D399" text-anchor="end">-59.9%</text>
+    <rect x="180" y="294" width="136" height="9" rx="4.5" fill="url(#acc-bar)"/>
+    <text x="324" y="303" font-size="11" fill="#7DD3FC" font-weight="600">0.77M</text>
+    <rect x="180" y="309" width="338" height="9" rx="4.5" fill="#334155"/>
+    <text x="526" y="318" font-size="11" fill="#94A3B8">1.92M</text>
+
+    <!-- Row 2: Output Tokens -->
+    <text x="88" y="352" font-size="12" fill="#CBD5E1">输出 Tokens</text>
+    <text x="600" y="352" font-size="11.5" font-weight="600" fill="#34D399" text-anchor="end">-14.4%</text>
+    <rect x="180" y="341" width="286" height="9" rx="4.5" fill="url(#acc-bar)"/>
+    <text x="474" y="350" font-size="11" fill="#7DD3FC" font-weight="600">1.07M</text>
+    <rect x="180" y="356" width="334" height="9" rx="4.5" fill="#334155"/>
+    <text x="522" y="365" font-size="11" fill="#94A3B8">1.25M</text>
+
+    <!-- Row 3: Input P50 -->
+    <text x="88" y="399" font-size="12" fill="#CBD5E1">输入 P50</text>
+    <text x="600" y="399" font-size="11.5" font-weight="600" fill="#34D399" text-anchor="end">-9.3%</text>
+    <rect x="180" y="388" width="298" height="9" rx="4.5" fill="url(#acc-bar)"/>
+    <text x="486" y="397" font-size="11" fill="#7DD3FC" font-weight="600">282.3K</text>
+    <rect x="180" y="403" width="328" height="9" rx="4.5" fill="#334155"/>
+    <text x="516" y="412" font-size="11" fill="#94A3B8">311.1K</text>
+
+    <!-- Bottom summary strip -->
+    <line x1="88" y1="436" x2="600" y2="436" stroke="#1E293B" stroke-width="1"/>
+    <text x="88" y="463" font-size="12" fill="#94A3B8">独立 CI <tspan fill="#34D399" font-weight="600">250/250 PASS</tspan> · 自主压缩 2 次（<tspan fill="#7DD3FC">545K→61K</tspan>）· 默认入口完整无镂空</text>
+  </g>
+
+  <!-- Right Card: Backend-Marathon-V2 -->
+  <g id="card-bm">
+    <rect x="656" y="122" width="560" height="366" rx="14" fill="url(#card-bg)" stroke="#24324D" stroke-width="1.2"/>
+    <rect x="680" y="144" width="6" height="16" rx="3" fill="#34D399"/>
+    <text x="696" y="157" font-size="15" font-weight="600" fill="#E2E8F0">Backend-Marathon-V2</text>
+    <text x="1192" y="156" font-size="11.5" fill="#64748B" text-anchor="end">15 题 · 287 项官方隐藏裁判</text>
+
+    <!-- 3 KPI pills -->
+    <g id="bm-kpis">
+      <rect x="680" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#134E4A" stroke-width="1"/>
+      <text x="760" y="208" font-size="25" font-weight="700" fill="#34D399" text-anchor="middle">95 / 120</text>
+      <text x="760" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">段位 S · 追平正式榜 #3</text>
+
+      <rect x="856" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#134E4A" stroke-width="1"/>
+      <text x="936" y="208" font-size="25" font-weight="700" fill="#38BDF8" text-anchor="middle">+15 pts</text>
+      <text x="936" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">较原生标准 · 省 ¥7.25</text>
+
+      <rect x="1032" y="176" width="160" height="68" rx="9" fill="#0B1324" stroke="#134E4A" stroke-width="1"/>
+      <text x="1112" y="208" font-size="25" font-weight="700" fill="#FCD34D" text-anchor="middle">¥26.63</text>
+      <text x="1112" y="229" font-size="11" fill="#94A3B8" text-anchor="middle">全场最低峰价成本</text>
+    </g>
+
+    <!-- Score Bars (max 120 => width 340) -->
+    <text x="680" y="274" font-size="11.5" fill="#94A3B8" font-weight="500">总分与成本对比（满分 120）</text>
+
+    <!-- Standard + ACC -->
+    <text x="680" y="307" font-size="12.5" font-weight="600" fill="#E2E8F0">标准 + ACC</text>
+    <rect x="786" y="294" width="340" height="16" rx="4" fill="#1E293B"/>
+    <rect x="786" y="294" width="269" height="16" rx="4" fill="url(#acc-bar)"/>
+    <text x="1192" y="307" font-size="12" font-weight="700" fill="#34D399" text-anchor="end">95 · S</text>
+    <text x="1046" y="306" font-size="10.5" font-weight="600" fill="#0B1020" text-anchor="end">¥26.63</text>
+
+    <!-- PTC -->
+    <text x="680" y="344" font-size="12" fill="#CBD5E1">原版 PTC</text>
+    <rect x="786" y="331" width="340" height="16" rx="4" fill="#1E293B"/>
+    <rect x="786" y="331" width="264" height="16" rx="4" fill="#475569"/>
+    <text x="1192" y="344" font-size="12" font-weight="600" fill="#CBD5E1" text-anchor="end">93 · S</text>
+    <text x="1041" y="343" font-size="10.5" fill="#E2E8F0" text-anchor="end">¥29.59</text>
+
+    <!-- Native Standard -->
+    <text x="680" y="381" font-size="12" fill="#94A3B8">原生标准</text>
+    <rect x="786" y="368" width="340" height="16" rx="4" fill="#1E293B"/>
+    <rect x="786" y="368" width="227" height="16" rx="4" fill="#334155"/>
+    <text x="1192" y="381" font-size="12" font-weight="600" fill="#94A3B8" text-anchor="end">80 · A</text>
+    <text x="1004" y="380" font-size="10.5" fill="#CBD5E1" text-anchor="end">¥33.88</text>
+
+    <!-- Official Board -->
+    <text x="680" y="418" font-size="12" fill="#64748B">正式榜参考</text>
+    <rect x="786" y="405" width="340" height="16" rx="4" fill="#1E293B"/>
+    <rect x="786" y="405" width="179" height="16" rx="4" fill="#1E293B" stroke="#475569" stroke-width="1"/>
+    <text x="1192" y="418" font-size="12" fill="#64748B" text-anchor="end">63 · B</text>
+
+    <!-- Bottom summary strip -->
+    <line x1="680" y1="436" x2="1192" y2="436" stroke="#1E293B" stroke-width="1"/>
+    <text x="680" y="463" font-size="12" fill="#94A3B8">通过 <tspan fill="#34D399" font-weight="600">14/15</tspan> · 较 PTC 省 <tspan fill="#7DD3FC" font-weight="600">¥2.96 (-10.0%)</tspan> · 较原生省 <tspan fill="#7DD3FC" font-weight="600">¥7.25 (-21.4%)</tspan></text>
+  </g>
+
+  <!-- Bottom Highlight Strip: Single Compaction Reclamation Efficiency (K1) -->
+  <g id="reclaim-strip">
+    <rect x="64" y="510" width="1152" height="142" rx="14" fill="#0F172A" stroke="#24324D" stroke-width="1.2"/>
+    <text x="88" y="540" font-size="14" font-weight="600" fill="#E2E8F0">跨基准一致机制优势 · 单次压缩净释放量（Backend-Marathon-V2 · K1 实测）</text>
+    <text x="1192" y="540" font-size="12.5" font-weight="600" fill="#FCD34D" text-anchor="end">ACC 释放效率为原生 4.9×–6.3×</text>
+
+    <!-- Bar scale: 0..608K => x=230..1030 (width=800) -->
+    <!-- ACC -->
+    <text x="88" y="574" font-size="12.5" font-weight="600" fill="#7DD3FC">ACC 自主 (K1)</text>
+    <rect x="230" y="560" width="800" height="18" rx="5" fill="#1E293B"/>
+    <!-- Remaining 72K = 95px -->
+    <rect x="230" y="560" width="95" height="18" rx="5" fill="#334155"/>
+    <!-- Reclaimed 536.2K = 705px -->
+    <rect x="325" y="560" width="705" height="18" rx="5" fill="url(#acc-bar)"/>
+    <text x="277" y="573" font-size="10" fill="#CBD5E1" text-anchor="middle">72K</text>
+    <text x="678" y="573" font-size="11" font-weight="700" fill="#0B1020" text-anchor="middle">释放 536.2K (608K → 72K)</text>
+    <text x="1192" y="574" font-size="12" font-weight="700" fill="#34D399" text-anchor="end">-88.2%</text>
+
+    <!-- Native Standard -->
+    <text x="88" y="605" font-size="12" fill="#CBD5E1">原生标准 (K1)</text>
+    <rect x="230" y="592" width="800" height="16" rx="4" fill="#1E293B"/>
+    <!-- Remaining 443K = 583px, Reclaimed 106K = 139px -->
+    <rect x="230" y="592" width="583" height="16" rx="4" fill="#334155"/>
+    <rect x="813" y="592" width="139" height="16" rx="4" fill="#F59E0B" fill-opacity="0.85"/>
+    <text x="520" y="604" font-size="10" fill="#94A3B8" text-anchor="middle">压缩后仍占 443K</text>
+    <text x="882" y="604" font-size="10" font-weight="600" fill="#0B1020" text-anchor="middle">106K</text>
+    <text x="1192" y="605" font-size="12" fill="#94A3B8" text-anchor="end">-19.3%</text>
+
+    <!-- PTC Native -->
+    <text x="88" y="635" font-size="12" fill="#94A3B8">原版 PTC (K1)</text>
+    <rect x="230" y="622" width="800" height="16" rx="4" fill="#1E293B"/>
+    <!-- Remaining 459K = 604px, Reclaimed 84K = 110px -->
+    <rect x="230" y="622" width="604" height="16" rx="4" fill="#334155"/>
+    <rect x="834" y="622" width="110" height="16" rx="4" fill="#F59E0B" fill-opacity="0.55"/>
+    <text x="530" y="634" font-size="10" fill="#94A3B8" text-anchor="middle">压缩后仍占 459K</text>
+    <text x="889" y="634" font-size="10" font-weight="600" fill="#0B1020" text-anchor="middle">84K</text>
+    <text x="1192" y="635" font-size="12" fill="#64748B" text-anchor="end">-15.5%</text>
+  </g>
+
+  <!-- Footer -->
+  <g id="footer">
+    <text x="64" y="688" font-size="12.5" fill="#64748B">github.com/a1398394385/dsh-active-compression · 完整数据与复现细节见 benchmarks/</text>
+    <text x="1216" y="688" font-size="13.5" font-weight="500" fill="#CBD5E1" text-anchor="end">碳基小模型，不替硅基大模型决定记忆。</text>
+  </g>
+</svg>

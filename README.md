@@ -73,6 +73,8 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 
 ## 实测表现（Benchmark）
 
+![600K 双基准实测对照：MC-Clone v4.2 Track S 与 Backend-Marathon-V2](assets/benchmarks-600k.png)
+
 全部评测均使用 `magpie / group/deepseek-flash`（`1M` 上下文），按 DeepSeek Flash 高峰价折算（未命中 ¥2/M、缓存读 ¥0.04/M、输出 ¥8/M）：
 
 | 评测报告 | 场景 | 关键结论 |
