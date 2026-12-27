@@ -1100,6 +1100,130 @@ describe('invariants', () => {
     expect(messages.some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
     expect(messages.at(-1)?.content).toEqual([{ type: 'text', text: 'recovered-ok' }])
   })
+
+  it('relays subagent pressure compaction and overflow recovery to native BasicCompactionEngine without exposing ACC surface', async () => {
+    const seen: GenerateOptions[] = []
+    let overflowAttempted = false
+    const script = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') return textReply('SUBAGENT_NATIVE_SUMMARY')(options)
+      seen.push(options)
+      const last = options.messages.at(-1)
+      const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+      if (text === 'trigger-overflow' && !overflowAttempted) {
+        overflowAttempted = true
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      return textReply('subagent-ok')(options)
+    }
+
+    // 1) 压力压缩：auto:false 下子代理无 ACC 工具/提示词，但在压力阈值触发官方压缩并写入 compact-checkpoint。
+    const pressureHost = await mountAcc(Array.from({ length: 12 }, () => script), {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: { auto: false, thresholdRatio: 0.25, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const { agent: subPressure } = await pressureHost.ctx.agentLoop.createAgent(pressureHost.ctx, {
+      sessionId: brandString<SessionId>('sub-pressure-relay'),
+      agentOptions: ROUTE,
+      meta: { origin: 'subagent' },
+    })
+    await pressureHost.say(subPressure, bulk('SUB_SEED ', 1_200))
+    await pressureHost.say(subPressure, 'pressure-check')
+    expect(toolsOf(seen[0])).not.toContain('compress_context')
+    expect(toolsOf(seen[0])).not.toContain('context_status')
+    expect(hintsOf(subPressure.session)).toEqual([])
+    expect(subPressure.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+
+    // 2) 溢出恢复与成功回复后清零重试计数：maxOverflowRetries=1 下连续两次独立溢出均能各自恢复一次。
+    overflowAttempted = false
+    let overflowCount = 0
+    const overflowScript = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') return textReply('SUBAGENT_OVERFLOW_SUMMARY')(options)
+      const last = options.messages.at(-1)
+      const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
+      if (text === 'trigger-overflow-1' && overflowCount === 0) {
+        overflowCount = 1
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      if (text === 'trigger-overflow-2' && overflowCount === 1) {
+        overflowCount = 2
+        return [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+        ]
+      }
+      return textReply('subagent-recovered')(options)
+    }
+    const overflowHost = await mountAcc(Array.from({ length: 16 }, () => overflowScript), {
+      config: ACTIVE,
+      contextWindow: 4_000,
+      compaction: { auto: false, thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001, maxOverflowRetries: 1 },
+    })
+    const { agent: subOverflow } = await overflowHost.ctx.agentLoop.createAgent(overflowHost.ctx, {
+      sessionId: brandString<SessionId>('sub-overflow-relay'),
+      agentOptions: ROUTE,
+      meta: { origin: 'subagent' },
+    })
+    await overflowHost.say(subOverflow, bulk('SUB_HISTORY ', 900))
+    await overflowHost.say(subOverflow, 'trigger-overflow-1')
+    expect(overflowCount).toBe(1)
+    expect(subOverflow.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    expect(subOverflow.session.deriveMessages().at(-1)?.content).toEqual([{ type: 'text', text: 'subagent-recovered' }])
+
+    // 第一次成功回复后重试计数已清零，再添历史后第二次溢出仍可恢复。
+    await overflowHost.say(subOverflow, bulk('SUB_MORE ', 900))
+    await overflowHost.say(subOverflow, 'trigger-overflow-2')
+    expect(overflowCount).toBe(2)
+    expect(subOverflow.session.deriveMessages().at(-1)?.content).toEqual([{ type: 'text', text: 'subagent-recovered' }])
+  })
+
+  it('pre-compacts main ACC session before sending when switching to a smaller model whose window is exceeded', async () => {
+    const requestedModels: string[] = []
+    const compactionModels: string[] = []
+    const script = (options: GenerateOptions): StreamChunk[] => {
+      if (options.purpose === 'compaction') {
+        compactionModels.push(options.model)
+        return textReply('SWITCH_PRECOMPACT_SUMMARY')(options)
+      }
+      requestedModels.push(options.model)
+      return textReply(`ok-from-${options.model}`)(options)
+    }
+    const h = await mountAcc(Array.from({ length: 16 }, () => script), {
+      config: ACTIVE,
+      contextWindow: 100_000,
+      compaction: { auto: false, thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001 },
+    })
+    const origResolve = h.adapter.resolveModel.bind(h.adapter)
+    vi.spyOn(h.adapter, 'resolveModel').mockImplementation(async (provider, model) => {
+      const info = await origResolve(provider, model)
+      const window = model === 'small-model' ? 2_000 : model === 'medium-model' ? 50_000 : 100_000
+      return { ...info, context: { contextWindow: window } }
+    })
+    const agent = await h.agent('main-switch')
+    await h.say(agent, bulk('BIG_SEED ', 1_500))
+    expect(compactionModels).toHaveLength(0)
+
+    // 切换到仍足够大的 medium-model：不触发原生预压。
+    agent.model.select({ provider: 'acc-test', model: 'medium-model' })
+    await h.say(agent, 'on-medium')
+    expect(compactionModels).toHaveLength(0)
+    expect(requestedModels.at(-1)).toBe('medium-model')
+
+    // 切换到窗口小于当前历史的 small-model：发新请求前先由旧模型预压，首请求直接成功且未进入 fallback。
+    agent.model.select({ provider: 'acc-test', model: 'small-model' })
+    await h.say(agent, 'on-small')
+    expect(compactionModels).toEqual(['medium-model'])
+    expect(requestedModels.at(-1)).toBe('small-model')
+    expect(agent.session.deriveMessages().some(m => m.source.kind === 'compact-checkpoint')).toBe(true)
+    expect(agent.session.deriveMessages().at(-1)?.content).toEqual([{ type: 'text', text: 'ok-from-small-model' }])
+    expect(runtimeOf(agent.session).fallback).toBe(false)
+  })
 })
 
 describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/A16/A19)', () => {

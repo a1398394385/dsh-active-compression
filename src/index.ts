@@ -12,6 +12,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-token-meter'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -69,11 +70,10 @@ function compactionEngineFor(ctx: Context, agent: Agent): BasicCompactionEngine 
 }
 
 /**
- * 判断某个 agent 是否满足激活 ACC 的前置条件（不含直接工具可见性探测）：
- * 归属当前配置面、所属作用域的 `compaction-basic` 已关闭 `auto`，且未同时可见 `/compact` 命令。
+ * 判断某个 agent 所属作用域是否由 ACC 接管：所属作用域的 `compaction-basic` 已关闭 `auto`，
+ * 且未同时可见 `/compact` 命令。
  */
-function isSessionScopeEligible(ctx: Context, agent: Agent): boolean {
-  if (!ownsSession(agent.session)) return false
+function isScopeTakenOverByAcc(ctx: Context, agent: Agent): boolean {
   const engine = compactionEngineFor(ctx, agent)
   if (engine === undefined || engine.config.auto) return false
   if (ctx.get('commands')?.find(agent, 'compact') !== undefined) return false
@@ -197,15 +197,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   /** 判断某个 agent 是否同时满足作用域前置条件与直接工具可达性。 */
   function isEligible(agent: Agent): boolean {
-    return isSessionScopeEligible(ctx, agent) && supportsDirectAccTools(agent)
+    return ownsSession(agent.session) && isScopeTakenOverByAcc(ctx, agent) && supportsDirectAccTools(agent)
   }
 
   /**
-   * 作用域原本由 ACC 接管（`compaction-basic` 已设 `auto: false` 且无 `/compact`），但当前 agent
-   * 因 PTC 根或 `tools.restrict` 无法直接调用 ACC 工具时，需要由 ACC 代为接力触发原生压缩与溢出恢复。
+   * 作用域由 ACC 接管（`compaction-basic` 已设 `auto: false` 且无 `/compact`），但当前 agent
+   * 无 ACC 面（子代理）或因 PTC 根 / `tools.restrict` 无法直接调用 ACC 工具时，由 ACC 代为接力
+   * 触发原生压力压缩与溢出恢复。
    */
   function needsNativeAutoRelay(agent: Agent): boolean {
-    return isSessionScopeEligible(ctx, agent) && !supportsDirectAccTools(agent)
+    return isScopeTakenOverByAcc(ctx, agent) && (!ownsSession(agent.session) || !supportsDirectAccTools(agent))
   }
 
   // 与 OMP 一致：ACC 会话的系统提示带上主动压缩规则；非 ACC 会话返回空串，不贡献文本。
@@ -275,6 +276,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.on('session/event', (session, event) => {
     const agent = ctx.agents.get(session.header.id)
     if (agent !== undefined) syncAgentTools(agent)
+    if (event.type === 'assistant/message' && agent !== undefined) unreachableOverflowRetries.delete(agent)
     if (!ownsSession(session)) return
     if (event.type === 'user/message') {
       const pending = pendingNoticeCommit.get(session)
@@ -332,7 +334,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       if (!event.data.interrupted) {
         recordCompletedStep(runtime, event.data.turn, event.data.step)
       }
-      if (agent !== undefined) unreachableOverflowRetries.delete(agent)
       pendingShellTerminal.delete(session)
       shellTerminalsBySession.delete(session)
     }
@@ -437,6 +438,53 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
   }
 
+  /**
+   * 切换模型时若当前历史与本步输入之和已达或超过新模型上下文窗口，先用旧模型触发一次
+   * 原生强制压缩，避免新模型首请求直接撞超窗报错后再被动进入 fallback。
+   */
+  async function tryModelSwitchPreCompaction(
+    agent: Agent,
+    selection: { readonly provider: string; readonly model: string } | undefined,
+    incomingTokens: number,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (selection === undefined || selection.provider.length === 0 || selection.model.length === 0) return false
+    const session = agent.session
+    const prevHeader = session.requestHeader()
+    if (prevHeader === undefined || prevHeader.config.provider.length === 0 || prevHeader.config.model.length === 0) return false
+    if (prevHeader.config.provider === selection.provider && prevHeader.config.model === selection.model) return false
+    const llm = ctx.get('llm')
+    const engine = compactionEngineFor(ctx, agent)
+    if (llm === undefined || engine === undefined) return false
+    let newWindow: number | undefined
+    try {
+      const info = await llm.resolveModelInfo(selection.provider, selection.model, signal)
+      newWindow = info.context?.contextWindow
+    } catch (error: unknown) {
+      if (signal.aborted) return false
+      const detail = error instanceof Error ? error.message : String(error)
+      ctx.logger.warn(`active-compression: failed to resolve context window for model switch to ${selection.provider}/${selection.model}: ${detail}`)
+      return false
+    }
+    if (newWindow === undefined || newWindow <= 0) return false
+    if (ctx.tokenMeter.measure(session).totalTokens + incomingTokens < newWindow) return false
+    const runtime = runtimeOf(session)
+    try {
+      const result = await engine.compactIfNeeded(agent, 'context-overflow', signal)
+      if (result === null) return false
+      runtime.forced = false
+      runtime.failures = 0
+      runtime.ultimatumShown = false
+      runtime.pendingNativeReset = true
+      return true
+    } catch (error: unknown) {
+      if (signal.aborted) return false
+      const detail = error instanceof Error ? error.message : String(error)
+      ctx.logger.warn(`active-compression: model-switch pre-compaction failed for session ${session.header.id}: ${detail}`)
+      return false
+    }
+  }
+
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     const agent = payload.agent
@@ -508,9 +556,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
 
     // 先拿本轮快照：强制轮状态先在局部变量推演，待本步消息确认落盘后随 plan.commit() 统一提交。
-    let snapshotForced = runtime.forced
     const activePricing = createPricing(payload.modelSelection?.model)
     const incomingTokens = decision.messages.reduce((sum, message) => sum + activePricing.message(message), 0)
+    if (await tryModelSwitchPreCompaction(agent, payload.modelSelection, incomingTokens, payload.signal)) {
+      if (payload.signal.aborted) return decision
+      state = fold.stateOf(session)
+    } else if (payload.signal.aborted) {
+      return decision
+    }
+    let snapshotForced = runtime.forced
     const snapshotOptions = {
       pricingLookup: pricingStore.peekLookup(),
       incomingTokens,
