@@ -4,6 +4,8 @@
 
 [English](README.en.md) | 中文
 
+[简介](#我们做了什么) · [设计理念](#我们的设计理念) · [Benchmark](#实测表现benchmark) · [论文参考来源](#参考论文与延伸阅读) · [安装方式](#安装方式)
+
 **让长程智能体自己决定“何时压缩、保留什么、折叠什么”——面向 DSH（DeepSeek Harness）的模型驱动上下文主动压缩插件。**
 
 https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
@@ -69,9 +71,31 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 - **暂不支持 PTC 模式**：使用 `@deepseek-ai/dsh-tool-registry-ptc`（Programmatic Tool Calling，顶层仅暴露 `run_code`）的 Preset 暂不支持 ACC 接管；设置面板会将其标记为不支持并阻止切换，运行期遇到 PTC 会话自动保持 DSH 原生压缩。
 - **不做权重微调与外部无损召回**：ACON 式的离线摘要指南优化、ACM 式的外部存储与 `query_memory` 召回，以及 CompAct-Bench 式的 25% / 50% / 75% 断点续跑回归评测，均列为后续探索方向。
 
-## 实测表现（MC-Clone v4.2 Track S）
+## 实测表现（Benchmark）
 
-使用 `magpie / group/deepseek-flash`（1M 上下文）在同机 Apple M4 GPU 上完成从零构建 WebGL2 体素引擎的 73 项端到端评测（按 DeepSeek Flash 高峰价折算：未命中 ¥2/M、缓存读 ¥0.04/M、输出 ¥8/M）。完整报告与真机源码审计见 [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md)。
+全部评测均使用 `magpie / group/deepseek-flash`（`1M` 上下文），按 DeepSeek Flash 高峰价折算（未命中 ¥2/M、缓存读 ¥0.04/M、输出 ¥8/M）：
+
+| 评测报告 | 场景 | 关键结论 |
+|---|---|---|
+| [MC-Clone v4.2 Track S（550K/600K）](benchmarks/mc-clone-track-s/REPORT.md) | 73 项 WebGL2 体素引擎（宽松窗口） | 标准 + ACC 较 PTC **快 19.5%、省 18.2%、减面 56.0% vs 23.3%**，默认入口实体完整 |
+| [MC-Clone v4.2 Track S（300K 高压）](benchmarks/mc-clone-track-s-300k/REPORT.md) | 73 项 WebGL2 体素引擎（300K 高压） | ACC 自主压缩释放效率为原生 **>3.5×**（省 9.7%）；硬压低水位令两组画质均退化 |
+| [Backend-Marathon-V2（全套 15 题）](benchmarks/backend-marathon-v2/REPORT.md) | 跨语言后端修复 · 287 项官方隐藏裁判 | **ACC 拿下 `95/120`（段位 S，追平正式榜第 3 名）**，较原生标准 +15 分 / -21.4% 成本；`K1` 单次释放 **`536.2K`**（原生 `84K–113K`） |
+
+### Backend-Marathon-V2（全套 15 题 · `1M / 384K / high`）
+
+| 指标 | 正式榜 DeepSeek Flash | 原生标准版 | 原版 PTC | 标准 + ACC |
+|---|---:|---:|---:|---:|
+| 总分 / 段位 | `63/120` · B | `80/120` · A | `93/120` · S | **`95/120` · S** |
+| 通过题数 | `12/15` | `13/15` | `14/15` | **`14/15`** |
+| 累计耗时 | — | `313.1 min` | **`254.0 min`** | `259.8 min` |
+| 峰价成本 | — | `¥33.88` | `¥29.59` | **`¥26.63`** |
+| 压缩释放量 | — | `105.9K` / `112.8K` | `83.9K` / `86.2K` | **`536.2K`（`4.9×–6.3×`）** |
+
+> 归因边界：全套 15 题中仅 `K1`（三组）与 `K2`（PTC）触发压缩，`95` vs `93` 含单次采样波动；无争议的机制优势为 `536.2K` vs `84K–113K` 的单次压缩释放效率。完整明细见 [REPORT.md](benchmarks/backend-marathon-v2/REPORT.md)。
+
+### MC-Clone v4.2 Track S（550K/600K）
+
+完整报告与真机源码审计见 [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md)。
 
 | 指标 | 标准模式（原生 · R1） | PTC 模式（原生 · R2） | 标准模式 + ACC（R2） |
 |---|---:|---:|---:|

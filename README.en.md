@@ -4,6 +4,8 @@
 
 English | [中文](README.md)
 
+[Overview](#what-we-built) · [Design Philosophy](#design-philosophy) · [Benchmarks](#benchmarks) · [References](#references--further-reading) · [Installation](#installation)
+
 **Let long-horizon agents decide *when* to compact, *what* to keep verbatim, and *what* to fold — a model-driven active context compression plugin for DSH (DeepSeek Harness).**
 
 https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
@@ -69,9 +71,31 @@ To keep `v0.4.0` focused and reliable, several research directions are intention
 - **PTC mode not supported yet**: Presets using `@deepseek-ai/dsh-tool-registry-ptc` (Programmatic Tool Calling, exposing only `run_code` at the top level) are not supported for ACC takeover yet; the settings panel marks them as unsupported and blocks switching, and runtime PTC sessions stay on native DSH compaction.
 - **No weight training or external lossless recall yet**: Offline summary-guide optimization (ACON), external memory with `query_memory` recall (ACM), and 25% / 50% / 75% breakpoint-resume regression suites (CompAct-Bench) remain open directions for future iterations.
 
-## Benchmark (MC-Clone v4.2 Track S)
+## Benchmarks
 
-End-to-end 73-task WebGL2 voxel engine build from scratch using `magpie / group/deepseek-flash` (1M context) on Apple M4 GPU (priced at DeepSeek Flash peak rates: uncached ¥2/M, cache read ¥0.04/M, output ¥8/M). Full report, source audit, and screenshots: [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md) (in Chinese).
+All evaluations use `magpie / group/deepseek-flash` (1M context), priced at DeepSeek Flash peak rates (uncached ¥2/M, cache read ¥0.04/M, output ¥8/M):
+
+| Report | Task | Key Finding |
+|---|---|---|
+| [MC-Clone v4.2 Track S (550K/600K)](benchmarks/mc-clone-track-s/REPORT.md) | 73-task WebGL2 voxel engine (relaxed window) | Standard + ACC is **19.5% faster, 18.2% cheaper**, with **56.0% vs 23.3%** GPU reduction and intact geometry |
+| [MC-Clone v4.2 Track S (300K pressure)](benchmarks/mc-clone-track-s-300k/REPORT.md) | 73-task WebGL2 voxel engine (300K ceiling) | ACC reclaims **>3.5×** more tokens per compaction (-9.7% cost); forcing 300K degrades visual quality on both |
+| [Backend-Marathon-V2 (15 tasks)](benchmarks/backend-marathon-v2/REPORT.md) | Cross-language backend repair · 287 hidden judge tests | **ACC scores `95/120` (Tier S, tying #3 on the official board)**, +15 pts / -21.4% cost vs native; `K1` reclaims **`536.2K`** vs `84K–113K` |
+
+### Backend-Marathon-V2 (15 Tasks · `1M / 384K / high`)
+
+| Metric | Official Board DeepSeek Flash | Native Standard | PTC | Standard + ACC |
+|---|---:|---:|---:|---:|
+| Score / Tier | `63/120` · B | `80/120` · A | `93/120` · S | **`95/120` · S** |
+| Passed | `12/15` | `13/15` | `14/15` | **`14/15`** |
+| Wall-clock time | — | `313.1 min` | **`254.0 min`** | `259.8 min` |
+| Peak cost | — | `¥33.88` | `¥29.59` | **`¥26.63`** |
+| Tokens reclaimed / compact | — | `105.9K` / `112.8K` | `83.9K` / `86.2K` | **`536.2K` (`4.9×–6.3×`)** |
+
+> Attribution note: Only `K1` (all three groups) and `K2` (PTC) triggered compaction, so the `95` vs `93` gap includes single-run variance; the undisputed mechanism difference is `536.2K` vs `84K–113K` tokens reclaimed per compaction. Full breakdown: [REPORT.md](benchmarks/backend-marathon-v2/REPORT.md) (in Chinese).
+
+### MC-Clone v4.2 Track S (550K/600K)
+
+Full report, source audit, and screenshots: [benchmarks/mc-clone-track-s/REPORT.md](benchmarks/mc-clone-track-s/REPORT.md) (in Chinese).
 
 | Metric | Standard (Native · R1) | PTC (Native · R2) | Standard + ACC (R2) |
 |---|---:|---:|---:|
