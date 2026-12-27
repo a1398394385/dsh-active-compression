@@ -2,6 +2,8 @@
 
 ![dsh-active-compression](assets/banner.png)
 
+![600K dual-benchmark summary: MC-Clone v4.2 Track S and Backend-Marathon-V2](assets/benchmarks-600k.png)
+
 English | [中文](README.md)
 
 [Overview](#what-we-built) · [Design Philosophy](#design-philosophy) · [Benchmarks](#benchmarks) · [References](#references--further-reading) · [Installation](#installation)
@@ -72,8 +74,6 @@ To keep `v0.4.0` focused and reliable, several research directions are intention
 - **No weight training or external lossless recall yet**: Offline summary-guide optimization (ACON), external memory with `query_memory` recall (ACM), and 25% / 50% / 75% breakpoint-resume regression suites (CompAct-Bench) remain open directions for future iterations.
 
 ## Benchmarks
-
-![600K dual-benchmark summary: MC-Clone v4.2 Track S and Backend-Marathon-V2](assets/benchmarks-600k.png)
 
 All evaluations use `magpie / group/deepseek-flash` (1M context), priced at DeepSeek Flash peak rates (uncached ¥2/M, cache read ¥0.04/M, output ¥8/M):
 

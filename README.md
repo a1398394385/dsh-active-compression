@@ -2,6 +2,8 @@
 
 ![dsh-active-compression](assets/banner.png)
 
+![600K 双基准实测对照：MC-Clone v4.2 Track S 与 Backend-Marathon-V2](assets/benchmarks-600k.png)
+
 [English](README.en.md) | 中文
 
 [简介](#我们做了什么) · [设计理念](#我们的设计理念) · [Benchmark](#实测表现benchmark) · [论文参考来源](#参考论文与延伸阅读) · [安装方式](#安装方式)
@@ -72,8 +74,6 @@ https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
 - **不做权重微调与外部无损召回**：ACON 式的离线摘要指南优化、ACM 式的外部存储与 `query_memory` 召回，以及 CompAct-Bench 式的 25% / 50% / 75% 断点续跑回归评测，均列为后续探索方向。
 
 ## 实测表现（Benchmark）
-
-![600K 双基准实测对照：MC-Clone v4.2 Track S 与 Backend-Marathon-V2](assets/benchmarks-600k.png)
 
 全部评测均使用 `magpie / group/deepseek-flash`（`1M` 上下文），按 DeepSeek Flash 高峰价折算（未命中 ¥2/M、缓存读 ¥0.04/M、输出 ¥8/M）：
 
