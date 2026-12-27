@@ -2,8 +2,6 @@
 
 ![dsh-active-compression](assets/banner.png)
 
-![600K 双基准实测对照：MC-Clone v4.2 Track S 与 Backend-Marathon-V2](assets/benchmarks-600k.png)
-
 [English](README.en.md) | 中文
 
 [简介](#我们做了什么) · [设计理念](#我们的设计理念) · [Benchmark](#实测表现benchmark) · [论文参考来源](#参考论文与延伸阅读) · [安装方式](#安装方式)
@@ -11,6 +9,8 @@
 **让长程智能体自己决定“何时压缩、保留什么、折叠什么”——面向 DSH（DeepSeek Harness）的模型驱动上下文主动压缩插件。**
 
 https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
+
+![600K 双基准实测对照：MC-Clone v4.2 Track S 与 Backend-Marathon-V2](assets/benchmarks-600k.png)
 
 ## 我们做了什么
 

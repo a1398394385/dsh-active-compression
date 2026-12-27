@@ -2,8 +2,6 @@
 
 ![dsh-active-compression](assets/banner.png)
 
-![600K dual-benchmark summary: MC-Clone v4.2 Track S and Backend-Marathon-V2](assets/benchmarks-600k.png)
-
 English | [中文](README.md)
 
 [Overview](#what-we-built) · [Design Philosophy](#design-philosophy) · [Benchmarks](#benchmarks) · [References](#references--further-reading) · [Installation](#installation)
@@ -11,6 +9,8 @@ English | [中文](README.md)
 **Let long-horizon agents decide *when* to compact, *what* to keep verbatim, and *what* to fold — a model-driven active context compression plugin for DSH (DeepSeek Harness).**
 
 https://github.com/user-attachments/assets/b121cb75-1f31-44b8-a7a1-663dd220fe6e
+
+![600K dual-benchmark summary: MC-Clone v4.2 Track S and Backend-Marathon-V2](assets/benchmarks-600k.png)
 
 ## What We Built
 
