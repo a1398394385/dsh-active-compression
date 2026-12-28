@@ -16,7 +16,7 @@ import type {} from '@deepseek-ai/dsh-token-meter'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { ToolStep } from '@deepseek-ai/dsh-tools'
+import { ToolRegistryUnavailableError, type ToolDefinition, type ToolStep } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { Config, liveConfigReader } from './config.ts'
 import { imageClampPolicyOf, installImageRequestClamp } from './image-clamp.ts'
@@ -41,7 +41,7 @@ import {
   type AccRuntime,
 } from './runtime.ts'
 import type { AccFoldState } from './rebuild.ts'
-import { concurrentCompressReason, createAccTools } from './tools.ts'
+import { concurrentCompressReason, createAccTools, type PtcProgram } from './tools.ts'
 
 export const name = 'active-compression'
 export const inject = ['sessions', 'agents', 'tools', 'tokenMeter', 'sessionProjections', 'systemPrompt']
@@ -157,7 +157,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   function isDisabled(session: Session): boolean {
     return fold.stateOf(session).broken
   }
+  const interruptedCompression = new WeakSet<Session>()
+  const programs = new WeakMap<symbol, PtcProgram>()
   const accTools = createAccTools({
+    programs,
     fold,
     get config() { return readResolved() },
     getPricingLookup: () => pricingStore.peekLookup(),
@@ -177,36 +180,54 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     readonly commit: () => void
   }>()
 
-  /**
-   * 探测目标 agent 的根工具注册表与限制策略是否允许直接调用 `compress_context` 与 `context_status`。
-   * 这样 PTC 根注册表（仅暴露 `run_code`）与被 `tools.restrict` 屏蔽的会话自动让位给原生压缩。
-   */
-  function supportsDirectAccTools(agent: Agent): boolean {
+  // DSH rc.2/rc.4 未公开根注册表查询。仅在能核实当前入口和实际绑定时接管 PTC。
+  function ptcBindings(agent: Agent) {
+    const entry = ctx.tools.get('run_code', agent)
+    if (entry === undefined) return
+    const tools = ctx.tools as unknown as {
+      selectBaseRoot?(agent: Agent): {
+        get(name: string, scope: Agent): ToolDefinition | undefined
+        bindings?(scope: Agent): readonly ToolDefinition[]
+      }
+    }
+    const root = tools.selectBaseRoot?.(agent)
+    if (!root?.bindings) return
+    const original = root.get('run_code', agent)
+    // 执行宿主可包装根入口，DSH 通过 origin 标识派生关系。
+    for (let current: ToolDefinition | undefined = entry; current; current = current.origin) {
+      if (current === original) return root.bindings(agent)
+    }
+  }
+
+  function supportsAccTools(agent: Agent): boolean {
     const prev = exposedTools.get(agent) ?? []
     const needsProbe = !prev.includes('compress_context') || !prev.includes('context_status')
     if (needsProbe) agentTools.set(agent, coreToolNames)
     try {
+      const bindings = ptcBindings(agent)
+      if (bindings) return bindings.includes(accTools[0]) && bindings.includes(accTools[1])
       return ctx.tools.get('compress_context', agent) !== undefined
         && ctx.tools.get('context_status', agent) !== undefined
-    } catch {
-      return false
+    } catch (error) {
+      if (error instanceof ToolRegistryUnavailableError) return false
+      throw error
     } finally {
       if (needsProbe) agentTools.set(agent, prev)
     }
   }
 
-  /** 判断某个 agent 是否同时满足作用域前置条件与直接工具可达性。 */
+  /** 判断某个 agent 是否同时满足作用域前置条件与工具可达性。 */
   function isEligible(agent: Agent): boolean {
-    return ownsSession(agent.session) && isScopeTakenOverByAcc(ctx, agent) && supportsDirectAccTools(agent)
+    return ownsSession(agent.session) && isScopeTakenOverByAcc(ctx, agent) && supportsAccTools(agent)
   }
 
   /**
    * 作用域由 ACC 接管（`compaction-basic` 已设 `auto: false` 且无 `/compact`），但当前 agent
-   * 无 ACC 面（子代理）或因 PTC 根 / `tools.restrict` 无法直接调用 ACC 工具时，由 ACC 代为接力
+   * 无 ACC 面（子代理）或因工具限制无法调用 ACC 工具时，由 ACC 代为接力
    * 触发原生压力压缩与溢出恢复。
    */
   function needsNativeAutoRelay(agent: Agent): boolean {
-    return isScopeTakenOverByAcc(ctx, agent) && (!ownsSession(agent.session) || !supportsDirectAccTools(agent))
+    return isScopeTakenOverByAcc(ctx, agent) && (!ownsSession(agent.session) || !supportsAccTools(agent))
   }
 
   // 与 OMP 一致：ACC 会话的系统提示带上主动压缩规则；非 ACC 会话返回空串，不贡献文本。
@@ -250,19 +271,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // /compact 的注册与卸载只发布 commands/change，错过它会让工具停留在旧资格上。
   ctx.on('commands/change', syncAllAgentTools)
 
-  // 强制轮只放行单独调用的 compress_context；任何轮次都禁止 compress_context 与其他工具并发或嵌套调用。
+  // 只信任通过守卫的 PTC 直属调用，其他嵌套程序没有独占调度保证。
   // guard 在审批之后检查，人工批准绕不过。
   ctx.tools.guard((exec) => {
     const agent = exec.agent
     if (agent === undefined || !isEligible(agent) || isDisabled(agent.session)) return undefined
+    const runtime = runtimeOf(agent.session)
+    if (exec.name === 'run_code' && !exec.parent && ptcBindings(agent)) {
+      // 压缩提交立即清除 runtime.forced，程序结束前仍要按入场时的强制状态拦截。
+      programs.set(exec.token, { forced: runtime.forced, compressed: false })
+      return undefined
+    }
     if (exec.name === 'compress_context') {
-      const reason = concurrentCompressReason(exec, agent.session)
+      const reason = concurrentCompressReason(exec, agent.session, programs)
       return reason === undefined
         ? undefined
         : { reason, info: { name: 'AccCompactionError', code: 'ACC_CONCURRENT_COMPRESS' } }
     }
-    const runtime = runtimeOf(agent.session)
-    if (!runtime.forced) return undefined
+    if (!runtime.forced && !(exec.parent && programs.get(exec.parent.token)?.forced)) return undefined
     return {
       reason: 'Level-3 forced round: only compress_context is allowed on this step (context_status is unavailable). Call compress_context now with keep (bN short ids from the supplied manifest above) and a summary covering every block you are not keeping.',
       info: { name: 'AccCompactionError', code: 'ACC_FORCED_ROUND' },
@@ -341,9 +367,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   ctx.on('tools/result', (exec, finalResult) => {
     if (exec.parent !== undefined || exec.agent === undefined) return
+    const session = exec.agent.session
+    if (finalResult.isError && programs.get(exec.token)?.compressed) {
+      interruptedCompression.add(session)
+    }
     const shellValue = captureShellTerminalValue(exec.name, finalResult)
     if (shellValue === undefined) return
-    const session = exec.agent.session
     let map = pendingShellTerminal.get(session)
     if (map === undefined) {
       map = new Map()
@@ -428,6 +457,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       runtime.overflowed = false
       runtime.forced = false
       runtime.ultimatumShown = false
+      interruptedCompression.delete(session)
       runtime.pendingNativeReset = true
     } catch (error: unknown) {
       if (signal.aborted) return
@@ -475,6 +505,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       runtime.forced = false
       runtime.failures = 0
       runtime.ultimatumShown = false
+      interruptedCompression.delete(session)
       runtime.pendingNativeReset = true
       return true
     } catch (error: unknown) {
@@ -493,6 +524,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     latestToolStep.delete(agent)
     if (decision.kind !== 'enter' || payload.signal.aborted) return decision
     if (needsNativeAutoRelay(agent)) {
+      interruptedCompression.delete(session)
       syncAgentTools(agent)
       const runtime = runtimeOf(session)
       runtime.forced = false
@@ -515,6 +547,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     let state = fold.stateOf(session)
     const runtime = runtimeOf(session)
     if (state.broken) {
+      interruptedCompression.delete(session)
       reportDisabled(ctx, runtime, `session ${session.header.id} has an incomplete compression write group; ACC tools and hints are disabled for it`)
       return decision
     }
@@ -635,16 +668,26 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         compressedThisStep: nextCompressedThisStep,
       },
     })
-    if (plan.texts.length === 0) {
+    const recovery = interruptedCompression.has(session)
+    const texts = recovery
+      ? ['Compression already committed before run_code failed. Do not retry the consumed manifest.', ...plan.texts]
+      : plan.texts
+    if (texts.length === 0) {
       pendingNoticeCommit.set(session, { remainingIds: new Set(), commit: plan.commit })
       return decision
     }
     // 提示排在决定里的全部消息之后，由 agent 循环统一落盘：确认全部落盘后才提交提醒状态。
-    const hints = plan.texts.map(text => createUserMessage({
+    const hints = texts.map(text => createUserMessage({
       content: [{ type: 'text', text }],
       source: { kind: 'acc-hint' },
     }))
-    pendingNoticeCommit.set(session, { remainingIds: new Set(hints.map(hint => hint.id)), commit: plan.commit })
+    pendingNoticeCommit.set(session, {
+      remainingIds: new Set(hints.map(hint => hint.id)),
+      commit: () => {
+        plan.commit()
+        if (recovery) interruptedCompression.delete(session)
+      },
+    })
     return { ...decision, messages: [...decision.messages, ...hints] }
   }, { prepend: true })
 }

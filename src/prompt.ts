@@ -27,7 +27,7 @@ Use the latest valid, unconsumed manifest. If none is available, call context_st
 
 Use the existing three-part summary: established findings, workspace state, and remaining actions. Cover every listed block not kept. Remaining actions must name a concrete next action or the diagnostic, decision, or pending result needed to proceed; update them after user steering. A unique solution is not required. For strong compression, also carry forward still-needed information from the old compression-zone summaries being replaced. Keep unresolved issues consistent with the remaining actions.
 
-Respect the target and summary-budget limits. Do not discard required state just to fit. A normal compression must fold at least one listed block; strong compression may instead rewrite an existing compression zone. If no safe, feasible submission exists, follow the tier's continuation rule rather than submitting a known-invalid call. Always call compress_context alone in its own assistant step, never alongside other tools in parallel or inside a nested program.`
+Respect the target and summary-budget limits. Do not discard required state just to fit. A normal compression must fold at least one listed block; strong compression may instead rewrite an existing compression zone. If no safe, feasible submission exists, follow the tier's continuation rule rather than submitting a known-invalid call. Call compress_context alone in its own assistant step for direct calls. In PTC, use one run_code and await tools.compress_context. During forced rounds call only tools.compress_context inside it.`
 
 /** 开启无损工具归档时追加到系统提示的回取引导，帮助模型区分不可再生输出与磁盘最新文件。 */
 export const ACC_ARCHIVE_PROMPT_ADDENDUM = `

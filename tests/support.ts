@@ -176,7 +176,7 @@ export function userMessage(text: string): UserMessage {
  * @param session - 目标会话。
  * @returns 折叠状态。
  */
-export function foldOf(session: Session): AccFoldState {
+export function foldOf(session: Pick<Session, 'snapshotEvents'>): AccFoldState {
   const { apply, init } = accFoldProjectionDefinition
   return session.snapshotEvents().reduce((state, event) => apply(state, event), init())
 }

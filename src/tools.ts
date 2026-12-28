@@ -34,7 +34,7 @@ Every call returns the latest snapshot and refreshes the round: the manifest it 
 const COMPRESS_DESCRIPTION
   = `Compress old conversation blocks into a summary (context management).
 
-Use the latest valid, unconsumed manifest. If none is available, call context_status first. When a final notice or forced round supplies a manifest, use it directly. During a forced round, context_status is unavailable. Call compress_context alone in its own assistant step, never alongside other tools or inside a nested program.
+Use the latest valid, unconsumed manifest. If none is available, call context_status first. When a final notice or forced round supplies a manifest, use it directly. During a forced round, context_status is unavailable. For direct calls, call compress_context alone. In PTC, await tools.compress_context inside run_code.
 
 Pass:
 - keep: the bN short ids from that manifest that must stay in the context verbatim (recent/important ones).
@@ -66,8 +66,14 @@ interface ToolScope {
   snapshot: AccSnapshot
 }
 
+export interface PtcProgram {
+  readonly forced: boolean
+  compressed: boolean
+}
+
 /** 工具工厂的依赖。 */
 export interface AccToolDeps {
+  readonly programs: WeakMap<symbol, PtcProgram>
   /** 已解析配置。 */
   config: ResolvedConfig
   /** ACC 折叠单元的读取入口。 */
@@ -125,20 +131,22 @@ function runStatus(exec: ToolRunContext, deps: AccToolDeps): string {
 }
 
 /**
- * 判定 `compress_context` 是否在嵌套程序中或与同一步的其他工具并发调用。
+ * 只有 PTC 调度器保证独占屏障，顶层调用仍须独占模型步骤。
  * @param exec - 当前工具执行上下文。
  * @param session - 调用所属的会话。
+ * @param programs - 当前插件已准入的 PTC 程序及其强制轮状态。
  * @returns 触发并发守卫时的拒绝原因；允许单独执行时返回 `undefined`。
  */
-export function concurrentCompressReason(exec: Readonly<ToolExecution>, session: Session): string | undefined {
-  if (exec.parent !== undefined || (exec.rootCallId !== undefined && exec.rootCallId !== exec.callId)) {
+export function concurrentCompressReason(exec: Readonly<ToolExecution>, session: Session, programs?: WeakMap<symbol, PtcProgram>): string | undefined {
+  const ptc = exec.parent && programs?.has(exec.parent.token)
+  if (!ptc && (exec.parent !== undefined || exec.rootCallId !== exec.callId)) {
     return 'compress_context must be called directly and alone, not inside a nested program. Retry calling only compress_context.'
   }
   const messages = session.deriveMessages()
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message === undefined || message.role !== 'assistant') continue
-    if (!message.content.some(block => block.type === 'tool-call' && block.id === exec.callId)) continue
+    if (!message.content.some(block => block.type === 'tool-call' && block.id === exec.rootCallId)) continue
     const toolCallCount = message.content.filter(block => block.type === 'tool-call').length
     if (toolCallCount > 1) {
       return 'compress_context must be called alone (not alongside other tool calls in the same assistant step). Retry calling only compress_context.'
@@ -161,11 +169,13 @@ function runCompress(exec: ToolRunContext, deps: AccToolDeps, args: { keep: stri
   if (session === undefined) {
     throw new ToolContextUnavailableError('ACC tools require a calling agent (exec.agent was undefined)')
   }
-  const concurrent = concurrentCompressReason(exec, session)
+  const concurrent = concurrentCompressReason(exec, session, deps.programs)
   if (concurrent !== undefined) throw new AccCompactionError(concurrent, 'ACC_CONCURRENT_COMPRESS')
   const { fold, runtime, snapshot } = scopeOf(exec, deps)
   if (snapshot.plan.tier === 'none' && !runtime.forced) throw belowActivationLine(snapshot, 'compress_context')
-  return compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced, deps.config.losslessToolArchive)
+  const result = compressContext(session, fold, snapshot, runtime, args.keep, args.summary, runtime.forced, deps.config.losslessToolArchive)
+  if (exec.parent) deps.programs.get(exec.parent.token)!.compressed = true
+  return result
 }
 
 /**
