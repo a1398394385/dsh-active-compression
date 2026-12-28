@@ -1,4 +1,6 @@
 allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': false
+  node-pty: false
   koffi: true
 minimumReleaseAgeExclude:
   - acc-tokenizer@0.1.0
