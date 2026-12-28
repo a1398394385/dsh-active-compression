@@ -146,7 +146,8 @@ describe('AccCompactionRemote', () => {
         },
       ],
     }
-    for (const codecs of [HOST_TYPERT.invocations, TYPERT_REMOTE.descriptors]) {
+    const host = HOST_TYPERT as { invocations: readonly { method: string; result: unknown }[] }
+    for (const codecs of [host.invocations, TYPERT_REMOTE.descriptors]) {
       const overviewDesc = [...codecs].find(d => d.method === 'overview')
       expect(overviewDesc).toBeDefined()
       const codec = (overviewDesc as { result: { spec: { create(): { safeParse(v: unknown): { success: boolean; data?: unknown } } } } }).result.spec.create()
@@ -172,15 +173,15 @@ describe('AccCompactionRemote', () => {
     const enabled = await remote.setPresetsAccEnabled(true, '', new AbortController().signal)
     expect(enabled.allPresetsAccReady).toBe(true)
     expect(enabled.presets[0]?.accReady).toBe(true)
-    expect(enabled.presets[1]).toMatchObject({ accReady: false, unsupportedReason: 'ptc' })
+    expect(enabled.presets[1]?.accReady).toBe(true)
 
     const restored = await remote.setPresetsAccEnabled(false, '', new AbortController().signal)
     expect(restored.allPresetsAccReady).toBe(false)
 
     const single = await remote.setPresetsAccEnabled(true, 'preset-standard', new AbortController().signal)
     expect(single.presets[0]?.accReady).toBe(true)
-    await expect(remote.setPresetsAccEnabled(true, 'preset-ptc', new AbortController().signal))
-      .rejects.toBeInstanceOf(RemoteError)
+    const ptc = await remote.setPresetsAccEnabled(true, 'preset-ptc', new AbortController().signal)
+    expect(ptc.presets[1]?.accReady).toBe(true)
     await expect(remote.setPresetsAccEnabled(true, 'preset-missing', new AbortController().signal))
       .rejects.toBeInstanceOf(RemoteError)
 

@@ -9,8 +9,9 @@ import { join } from 'node:path'
 import { afterEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { BasicCompactionEngine, type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import type { ContentBlock, GenerateOptions, LlmResolvedModelInfo, StreamChunk, ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
@@ -32,7 +33,7 @@ import { buildView, type AccView } from '../src/blocks.ts'
 import { paramsFor, resolveConfig, type Config } from '../src/config.ts'
 import * as acc from '../src/index.ts'
 
-// 0.3.0 的 Session 必须绑定 SessionData；requestContext 等内核状态由 Store 在该服务上注册。
+// Session 必须绑定 SessionData；requestContext 等内核状态由 Store 在该服务上注册。
 const sessionDataContext = new Context()
 await mountAgentLoopTestDependencies(sessionDataContext)
 
@@ -120,7 +121,7 @@ export function writeRoute(session: Session, contextWindow?: number): void {
  * @param spec - 消息内容。
  * @returns 各表面事件的 seq。
  */
-export function writeTurn(session: Session, turn: number, spec: TurnSpec = {}): TurnSeqs {
+export function writeTurn(session: Pick<Session, 'append'>, turn: number, spec: TurnSpec = {}): TurnSeqs {
   const seqs: TurnSeqs = { results: [] }
   session.append('turn/start', { turn })
   if (spec.prompt !== undefined) {
@@ -300,6 +301,7 @@ export interface MountOptions {
   contextWindow?: number
   /** compaction-basic 的配置。 */
   compaction?: BasicCompactionConfig
+  persistence?: boolean
   /** 装配 ACC 之前执行的额外挂载。 */
   before?: (ctx: Context) => Promise<void>
   /** 自定义 `$DSH_HOME`；省略时为每次挂载创建独立临时目录并隔离宿主 `~/.dsh`。 */
@@ -354,7 +356,8 @@ export async function mountAcc(script: Script, options: MountOptions = {}): Prom
   const ctx = new Context()
   mountedContexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  if (options.persistence) await ctx.plugin(JsonlPersistence, { root: join(home, 'sessions') })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(TokenMeter)
   const adapter = new WindowAdapter(script, options.contextWindow)
   ctx.llm.registerAdapter([PROVIDER], adapter)
@@ -364,7 +367,7 @@ export async function mountAcc(script: Script, options: MountOptions = {}): Prom
   return {
     ctx,
     adapter,
-    agent: id => ctx.agentLoop.create(brandString<SessionId>(id), ROUTE),
+    agent: id => createTestAgent(ctx, brandString<SessionId>(id), ROUTE),
     say: async (agent, text) => {
       agent.followup(userMessage(text))
       await agent.whenIdle()

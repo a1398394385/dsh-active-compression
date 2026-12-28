@@ -19,7 +19,6 @@ import type { AccPresetStatus } from './types.ts'
 const AGENT_PRESET_PLUGIN = '@deepseek-ai/dsh-agent-preset'
 const COMPACTION_BASIC_PLUGIN = '@deepseek-ai/dsh-compaction-basic'
 const COMMAND_COMPACT_PLUGIN = '@deepseek-ai/dsh-command-compact'
-const PTC_TOOL_REGISTRY_PLUGIN = '@deepseek-ai/dsh-tool-registry-ptc'
 const AGENT_TOOL_PRESENTATION_PLUGIN = '@deepseek-ai/dsh-agent-tool-presentation'
 
 type PlainRecord = Record<string, unknown>
@@ -30,7 +29,7 @@ function isRecord(value: unknown): value is PlainRecord {
 
 function scanPresetPlugins(
   plugins: readonly unknown[],
-  state: { autoCompactionDisabled: boolean; manualCompactHidden: boolean; ptcRoot: boolean },
+  state: { autoCompactionDisabled: boolean; manualCompactHidden: boolean; legacyPtc: boolean },
 ): void {
   for (const item of plugins) {
     if (!isRecord(item) || item.disabled === true) continue
@@ -38,12 +37,8 @@ function scanPresetPlugins(
       scanPresetPlugins(item.config, state)
       continue
     }
-    if (item.name === PTC_TOOL_REGISTRY_PLUGIN) {
-      state.ptcRoot = true
-      continue
-    }
     if (item.name === AGENT_TOOL_PRESENTATION_PLUGIN) {
-      if (isRecord(item.config) && item.config.mode === 'ptc') state.ptcRoot = true
+      if (isRecord(item.config) && item.config.mode === 'ptc') state.legacyPtc = true
       continue
     }
     if (item.name === COMPACTION_BASIC_PLUGIN) {
@@ -64,7 +59,7 @@ function scanPresetPlugins(
  */
 export function inspectPresetEntry(entryId: string, config: unknown): AccPresetStatus | undefined {
   if (!isRecord(config) || typeof config.id !== 'string' || !Array.isArray(config.plugins)) return undefined
-  const state = { autoCompactionDisabled: true, manualCompactHidden: true, ptcRoot: false }
+  const state = { autoCompactionDisabled: true, manualCompactHidden: true, legacyPtc: false }
   scanPresetPlugins(config.plugins, state)
   return {
     entryId,
@@ -72,8 +67,8 @@ export function inspectPresetEntry(entryId: string, config: unknown): AccPresetS
     ...(typeof config.name === 'string' && config.name !== '' ? { name: config.name } : {}),
     autoCompactionDisabled: state.autoCompactionDisabled,
     manualCompactHidden: state.manualCompactHidden,
-    accReady: !state.ptcRoot && state.autoCompactionDisabled && state.manualCompactHidden,
-    ...(state.ptcRoot ? { unsupportedReason: 'ptc' as const } : {}),
+    accReady: !state.legacyPtc && state.autoCompactionDisabled && state.manualCompactHidden,
+    ...(state.legacyPtc ? { unsupportedReason: 'ptc' as const } : {}),
   }
 }
 
@@ -247,7 +242,7 @@ export async function setAllPresetsAccEnabled(ctx: Context, enableAcc: boolean):
   if (!enableAcc) {
     return await applyPresetToggle(ctx, editor, entries, false)
   }
-  // 仅接管兼容直接调用 ACC 工具的预设；PTC 预设不能关掉原生压缩，否则会失去所有压缩兜底。
+  // 旧版 presentation 没有可核实的 PTC 绑定，必须保留原生压缩。
   const supported = entries.filter(
     entry => inspectPresetEntry(entry.options.id, entry.options.config)?.unsupportedReason === undefined,
   )
@@ -263,7 +258,7 @@ export async function setAllPresetsAccEnabled(ctx: Context, enableAcc: boolean):
  * @param entryId - Profile Loader 中的 preset 条目 id。
  * @param enableAcc - `true` 关闭内置压缩与 `/compact`；`false` 恢复原生配置。
  * @returns 变更后全部 preset 的最新状态。
- * @throws {Error} 当部署未挂载 `configEditor`、找不到该条目或目标为不可接管的 PTC 预设时抛出。
+ * @throws {Error} 当部署未挂载 `configEditor`、找不到该条目或目标为旧版 presentation PTC 预设时抛出。
  */
 export async function setPresetAccEnabled(ctx: Context, entryId: string, enableAcc: boolean): Promise<AccPresetStatus[]> {
   const editor = ctx.get('configEditor')

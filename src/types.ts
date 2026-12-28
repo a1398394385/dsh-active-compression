@@ -20,7 +20,7 @@ export interface AccPresetStatus {
   manualCompactHidden: boolean
   /** 当内置自动压缩已关闭且 `/compact` 已隐藏时为 `true`，新会话即自动启用 ACC。 */
   accReady: boolean
-  /** 不支持 ACC 接管的原因（例如 PTC 根注册表无法直接调用压缩工具）；支持时省略。 */
+  /** 不支持 ACC 接管的原因（例如旧版 presentation 无法提供可核实的工具绑定）；支持时省略。 */
   unsupportedReason?: 'ptc'
 }
 

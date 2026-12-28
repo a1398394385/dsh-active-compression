@@ -180,7 +180,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     readonly commit: () => void
   }>()
 
-  // DSH rc.2/rc.4 未公开根注册表查询。仅在能核实当前入口和实际绑定时接管 PTC。
+  // DSH 0.4.0-rc.1 未公开根注册表查询。仅在能核实当前入口和实际绑定时接管 PTC。
   function ptcBindings(agent: Agent) {
     const entry = ctx.tools.get('run_code', agent)
     if (entry === undefined) return
@@ -381,8 +381,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     map.set(String(exec.callId), shellValue)
   })
 
-  ctx.on('agent/request-error', async (payload, next) => {
-    if (payload.failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || payload.signal.aborted) return next()
+  ctx.on('agent/request-finish', async (payload, next) => {
+    const { reason } = payload
+    if (payload.signal.aborted || (reason.kind !== 'error' && reason.kind !== 'aborted')
+      || reason.failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE) return next()
     if (isEligible(payload.agent)) {
       // 真实溢出后不再往已超窗上下文里注入强制清单；下一个 step 前的原生兜底负责压缩。
       const runtime = runtimeOf(payload.agent.session)
@@ -435,6 +437,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (engine === undefined) return
     const session = agent.session
     const runtime = runtimeOf(session)
+    const generation = session.surface.replaceGeneration
     try {
       const trigger = runtime.overflowed ? 'context-overflow' : 'pressure'
       const result = await engine.compactIfNeeded(agent, trigger, signal)
@@ -451,21 +454,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         return
       }
-      runtime.fallback = false
-      runtime.fallbackSteps = 0
-      runtime.failures = 0
-      runtime.overflowed = false
-      runtime.forced = false
-      runtime.ultimatumShown = false
-      interruptedCompression.delete(session)
-      runtime.pendingNativeReset = true
     } catch (error: unknown) {
-      if (signal.aborted) return
-      /* v8 ignore next -- unreachable String() arm: compaction throws Error instances */
       const detail = error instanceof Error ? error.message : String(error)
-      // 与底座一致：一次失败只是本步没压成，下一步继续试；只有写坏的会话才停用 ACC。
-      ctx.logger.warn(`active-compression: native fallback failed for session ${session.header.id}: ${detail}; staying in fallback`)
+      // DSH 0.4 会在检查点写入后再次检查压力线，仍超线时抛错，但旧清单已经失效。
+      if (session.surface.replaceGeneration === generation) {
+        if (!signal.aborted) ctx.logger.warn(`active-compression: native fallback failed for session ${session.header.id}: ${detail}; staying in fallback`)
+        return
+      }
+      ctx.logger.warn(`active-compression: native fallback committed before error for session ${session.header.id}: ${detail}`)
     }
+    runtime.fallback = false
+    runtime.fallbackSteps = 0
+    runtime.failures = 0
+    runtime.overflowed = false
+    runtime.forced = false
+    runtime.ultimatumShown = false
+    interruptedCompression.delete(session)
+    runtime.pendingNativeReset = true
   }
 
   /**

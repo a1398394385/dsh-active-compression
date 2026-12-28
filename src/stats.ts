@@ -503,6 +503,9 @@ function readHostBaselinePolicy(ctx: Context): BaselineCompactionPolicy | undefi
   if (!(compaction instanceof BasicCompactionEngine)) return undefined
   return {
     thresholdRatio: compaction.config.thresholdRatio,
+    retainTail: compaction.config.retainTail,
+    quoteRatio: compaction.config.quoteRatio,
+    quoteTokens: compaction.config.quoteTokens,
     retainRatio: compaction.config.retainRatio,
     retainTokens: compaction.config.retainTokens,
     headroomTokens: compaction.config.headroomTokens,

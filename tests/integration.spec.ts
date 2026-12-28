@@ -11,8 +11,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, type GenerateOptions, type Message, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
-import { checkSessionLog, type Session, type SessionId } from '@deepseek-ai/dsh-session'
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { defineTool, type PostToolDecision, type PreToolDecision, type ToolRegistry } from '@deepseek-ai/dsh-tools'
@@ -443,12 +442,13 @@ describe('escalation', () => {
     expect(compressionsOf(agent.session)).toEqual([])
   })
 
-  it('hands over to compaction-basic at idle once three forced rounds fail', async () => {
+  it('三次强制压缩失败后由原生引擎接管，摘要落盘后继续对话', async () => {
     const seen: GenerateOptions[] = []
-    const h = await mountAcc([
-      recorder(seen), recorder(seen), recorder(seen), recorder(seen), recorder(seen), recorder(seen),
-      textReply('NATIVE_SUMMARY'), recorder(seen),
-    ], {
+    const script = (options: GenerateOptions) => {
+      seen.push(options)
+      return textReply(options.purpose === 'compaction' ? 'NATIVE_SUMMARY' : 'ok')(options)
+    }
+    const h = await mountAcc(Array.from({ length: 8 }, () => script), {
       config: ESCALATE,
       compaction: { thresholdRatio: 0.2, headroomTokens: 1 },
     })
@@ -460,12 +460,12 @@ describe('escalation', () => {
     })
 
     expect(loggedHints(agent.session).filter(text => text.includes('[compress-hint] tier=') && text.includes(FORCED_COMPRESSION_INSTRUCTION))).toHaveLength(3)
-    // 六次对话请求之后，compaction-basic 的摘要请求走同一个 adapter 的下一条脚本。
+    expect(seen.filter(request => request.purpose === 'compaction')).toHaveLength(1)
     expect(seen).toHaveLength(7)
     // 后备成功后 ACC 继续工作：下一个请求仍带着两个工具。
     await h.say(agent, 'seven')
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
-    expect(seen).toHaveLength(7)
+    expect(seen).toHaveLength(8)
   })
 
   it('hands over to native compaction after three failures even below L3', async () => {
@@ -536,9 +536,10 @@ describe('escalation', () => {
     for (const prompt of ['two', 'three', 'four', 'five', 'six']) await h.say(agent, prompt)
     expect(runtimeOf(agent.session).fallback).toBe(true)
 
-    // 与底座一致：失败没有次数上限，下一步继续重试，ACC 的工具始终可用。
-    for (let round = 0; round < 8 && fallbackWarnings().length < 4; round++) await h.say(agent, `retry ${round}`)
-    expect(fallbackWarnings().length).toBeGreaterThanOrEqual(4)
+    // DSH 连续三次摘要失败后暂停压力压缩，第四步返回空结果，ACC 开始冷却。
+    for (let round = 0; round < 3; round++) await h.say(agent, `retry ${round}`)
+    expect(fallbackWarnings()).toHaveLength(3)
+    expect(runtimeOf(agent.session).fallbackSteps).toBe(1)
     expect(runtimeOf(agent.session).fallback).toBe(true)
     expect(toolsOf(seen.at(-1))).toEqual(expect.arrayContaining(['context_status', 'compress_context']))
     // fallback 期间不注入 ACC 提示：压缩权已经交给底座。
@@ -816,7 +817,7 @@ describe('invariants', () => {
         } as never)
       },
     })
-    const presetAgent = await presetHost.ctx.agentLoop.createAgent(presetHost.ctx, {
+    const presetAgent = await presetHost.ctx.agents.create({
       sessionId: brandString<SessionId>('via-preset'),
       agentOptions: ROUTE,
       meta: { agentPreset: 'acc' },
@@ -882,7 +883,7 @@ describe('invariants', () => {
         ctx.tools.register(echo)
       },
     })
-    const child = await h.ctx.agentLoop.createAgent(h.ctx, {
+    const child = await h.ctx.agents.create({
       sessionId: brandString<SessionId>('child'),
       agentOptions: ROUTE,
       meta: { origin: 'subagent' },
@@ -991,6 +992,7 @@ describe('invariants', () => {
     const ptcAgent = await ptcHost.agent('ptc-root-agent')
     // 仅暴露 run_code 的 PTC 根注册表挂载在 agent 子作用域：include() 收到的工具仅作内部绑定，不向模型直接暴露。
     const ptcRoot: ToolRegistry = {
+      register() { throw new Error('只读测试注册表') },
       include: () => () => {},
       get: name => (name === 'run_code' ? runCodeTool : undefined),
       getAll: () => [runCodeTool],
@@ -1045,7 +1047,7 @@ describe('invariants', () => {
       if (options.purpose === 'compaction') return textReply('PTC_NATIVE_SUMMARY')(options)
       const last = options.messages.at(-1)
       const text = last?.content.map(b => b.type === 'text' ? b.text : '').join('') ?? ''
-      if (text === 'trigger-overflow' && !options.messages.some(m => m.source.kind === 'compact-checkpoint')) {
+      if (text === 'trigger-overflow' && !options.messages.some(m => m.source?.kind === 'compact-checkpoint')) {
         return [
           { type: 'block-start', index: 0, blockType: 'text' },
           { type: 'finish', reason: { kind: 'error', failure: { message: 'prompt is too long', code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
@@ -1060,6 +1062,7 @@ describe('invariants', () => {
     })
     const ptcAgent = await ptcHost.agent('ptc-native-relay')
     const ptcRoot: ToolRegistry = {
+      register() { throw new Error('只读测试注册表') },
       include: () => () => {},
       get: name => (name === 'run_code' ? runCodeTool : undefined),
       getAll: () => [runCodeTool],
@@ -1125,7 +1128,7 @@ describe('invariants', () => {
       contextWindow: 4_000,
       compaction: { auto: false, thresholdRatio: 0.25, headroomTokens: 1, retainRatio: 0.001 },
     })
-    const { agent: subPressure } = await pressureHost.ctx.agentLoop.createAgent(pressureHost.ctx, {
+    const { agent: subPressure } = await pressureHost.ctx.agents.create({
       sessionId: brandString<SessionId>('sub-pressure-relay'),
       agentOptions: ROUTE,
       meta: { origin: 'subagent' },
@@ -1165,7 +1168,7 @@ describe('invariants', () => {
       contextWindow: 4_000,
       compaction: { auto: false, thresholdRatio: 0.99, headroomTokens: 1, retainRatio: 0.001, maxOverflowRetries: 1 },
     })
-    const { agent: subOverflow } = await overflowHost.ctx.agentLoop.createAgent(overflowHost.ctx, {
+    const { agent: subOverflow } = await overflowHost.ctx.agents.create({
       sessionId: brandString<SessionId>('sub-overflow-relay'),
       agentOptions: ROUTE,
       meta: { origin: 'subagent' },
@@ -1289,10 +1292,11 @@ describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/
   })
 
   it('refreshes reading once on a restored session with prior history without emitting cold-cache warnings (A14)', async () => {
-    const seed = createSession('restored-seed')
-    writeSystem(seed)
-    writeTurn(seed, 1, { prompt: bulk('OLD_A ', 600), text: 'old reply 1', usage: 650 })
-    writeTurn(seed, 2, { prompt: bulk('OLD_B ', 600), text: 'old reply 2', usage: 1_300 })
+    const history = await mountAcc([textReply('old reply 1'), textReply('old reply 2')])
+    const source = await history.agent('restored-seed')
+    const seed = source.session
+    await history.say(source, bulk('OLD_A ', 600))
+    await history.say(source, bulk('OLD_B ', 600))
     const staleAt = Date.now() - 45 * 60_000
     const persistedEvents = seed.snapshotEvents().map((event, idx, all) =>
       idx === all.findLastIndex(item => item.type === 'assistant/message')
@@ -1304,6 +1308,7 @@ describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/
     const h = await mountAcc([
       textReply('first step after resume'),
     ], {
+      persistence: true,
       pricingFeed,
       config: Object.assign({}, ACTIVE, {
         l1: 1,
@@ -1317,9 +1322,10 @@ describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/
     readSpy.mockRestore()
 
     const restoredId = brandString<SessionId>('restored-session')
-    const log = checkSessionLog(restoredId, { ...seed.header, id: restoredId }, persistedEvents, undefined, 'snapshot')
-    const data = new ArraySessionData(log, h.ctx.sessionData)
-    const handle = await h.ctx.agents.createFromData(data, { mode: 'restore', agentOptions: ROUTE })
+    const writer = await h.ctx.sessionPersistence.create({ ...seed.header, id: restoredId })
+    await writer.append(persistedEvents)
+    await writer.close()
+    const handle = await h.ctx.agents.resume({ resumeSessionId: restoredId, agentOptions: ROUTE })
 
     await h.say(handle.agent, bulk('RESUME_PROMPT ', 200))
     const hints = hintsOf(handle.agent.session)
@@ -1487,7 +1493,7 @@ describe('context readings, breakeven gating, and host loop guards (A12/A13/A14/
     expect(compactionCalls).toBeGreaterThanOrEqual(1)
   })
 
-  it('refreshes context reading immediately in the same step when native fallback succeeds (P2-2)', async () => {
+  it('原生摘要已落盘但仍超过压力线时同一步刷新读数（P2-2）', async () => {
     const seen: GenerateOptions[] = []
     let compactionCalls = 0
     const script = (options: GenerateOptions): StreamChunk[] => {
@@ -1855,6 +1861,7 @@ describe('ingress offload integration', () => {
       (options) => toolReply('r3', 'recall_archived_tool', { seq: archivedSeq, offset: 0, limit: 64_000 })(options),
       textReply('restored done'),
     ], {
+      persistence: true,
       config: Object.assign({}, ACTIVE, {
         losslessToolArchive: true,
         ingressOffloadTokens: 300,
@@ -1909,7 +1916,10 @@ describe('ingress offload integration', () => {
     await h.say(agent, bulk('TURN_2 ', 300))
     await h.say(agent, 'compress')
     const compression = compressionsOf(agent.session)[0]
-    expect(compression?.archivedSeqs ?? []).not.toContain(parsedArchive.previewSeq)
+    const preview = agent.session.snapshotEvents().find(event =>
+      event.type === 'tool/result' && event.data.message.toolCallId === 'd1' && event.seq !== parsedArchive.origSeq)
+    expect(preview).toBeDefined()
+    expect(compression?.archivedSeqs ?? []).not.toContain(preview!.seq)
     expect(compression?.archivedEntries?.some(e => e.tool === 'dump_log') ?? false).toBe(false)
     expect(foldOf(agent.session).archivedSeqs).toContain(archivedSeq)
     const summaryText = bodyTextsOf(agent.session).find(t => t.includes('<acc-summary')) ?? ''
@@ -1919,9 +1929,10 @@ describe('ingress offload integration', () => {
     // 重放恢复会话后，仍能直接通过 recall_archived_tool 读回入站归档原文。
     const restoredId = brandString<SessionId>('ingress-restored')
     const persisted = agent.session.snapshotEvents()
-    const log = checkSessionLog(restoredId, { ...agent.session.header, id: restoredId }, persisted, undefined, 'snapshot')
-    const data = new ArraySessionData(log, h.ctx.sessionData)
-    const restored = await h.ctx.agents.createFromData(data, { mode: 'restore', agentOptions: ROUTE })
+    const writer = await h.ctx.sessionPersistence.create({ ...agent.session.header, id: restoredId })
+    await writer.append(persisted)
+    await writer.close()
+    const restored = await h.ctx.agents.resume({ resumeSessionId: restoredId, agentOptions: ROUTE })
     expect(h.ctx.tools.getAll(restored.agent).map(t => t.name)).toContain('recall_archived_tool')
     await h.say(restored.agent, 'read archive after restore')
     const restoredCall = callsOf(restored.agent.session).at(-1)
@@ -2256,6 +2267,7 @@ describe('ingress offload integration', () => {
     })
     const installPtcRoot = (agent: Agent): void => {
       const root: ToolRegistry = {
+        register() { throw new Error('只读测试注册表') },
         include: () => () => {},
         get: name => (name === 'run_code' ? runCodeTool : undefined),
         getAll: () => [runCodeTool],

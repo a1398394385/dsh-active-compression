@@ -384,7 +384,7 @@ describe('active-compression client settings & stats section', () => {
     expect(toggleAll).not.toHaveBeenCalled()
   })
 
-  it('renders PTC unsupported tag, disables taking over PTC presets, and allows restoring misconfigured ones', async () => {
+  it('旧版 PTC 禁止接管但允许恢复原生压缩', async () => {
     let current = makeSnapshot({
       writable: true,
       allPresetsAccReady: false,
@@ -424,8 +424,8 @@ describe('active-compression client settings & stats section', () => {
     renderSection(ctx, injected)
 
     await waitFor(() => { expect(screen.getByText('PTC clean')).toBeTruthy() })
-    expect(screen.getAllByText('PTC unsupported')).toHaveLength(2)
-    // 仅有 PTC preset 时，顶部全部接管按钮应禁用。
+    expect(screen.getAllByText('Legacy PTC unsupported')).toHaveLength(2)
+    // 仅有旧版 PTC preset 时，顶部全部接管按钮应禁用。
     expect((screen.getByRole('button', { name: 'Take over all' }) as HTMLButtonElement).disabled).toBe(true)
 
     const cleanRow = document.querySelector('[data-acc-preset-id="ptc-clean"]') as HTMLElement

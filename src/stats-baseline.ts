@@ -5,7 +5,7 @@ import { rangeBucket } from './summary.ts'
 import type { AccSavings } from './types.ts'
 
 /** 与 `@deepseek-ai/dsh-compaction-basic` 对齐的默认触发阈值占窗口比例。 */
-export const DEFAULT_BASELINE_THRESHOLD_RATIO = 0.8
+export const DEFAULT_BASELINE_THRESHOLD_RATIO = 0.9
 
 /** 与 `@deepseek-ai/dsh-compaction-basic` 对齐的默认尾部保留占窗口比例。 */
 export const DEFAULT_BASELINE_RETAIN_RATIO = 0.16
@@ -16,8 +16,9 @@ export const DEFAULT_BASELINE_SUMMARY_RATIO = 0.015
 /** 底座摘要体积上限（1M 模型约 15K tokens）。 */
 export const DEFAULT_BASELINE_SUMMARY_CAP_TOKENS = 15_000
 
-/** 与 `@deepseek-ai/dsh-compaction-basic` 对齐的默认预留裕度（64 KiB tokens）。 */
-export const DEFAULT_BASELINE_HEADROOM_TOKENS = 65_536
+/** 与 `@deepseek-ai/dsh-compaction-basic` 对齐的默认预留裕度（32K tokens）。 */
+export const DEFAULT_BASELINE_HEADROOM_TOKENS = 32_768
+const DEFAULT_BASELINE_QUOTE_TOKENS = 32_768
 
 /** 旧日志或无法解析模型上下文窗口时的默认底座触发阈值（tokens）。 */
 export const FALLBACK_BASELINE_THRESHOLD_TOKENS = 850_000
@@ -34,6 +35,9 @@ export const BASELINE_SUMMARY_OUTPUT_TOKENS = 4_000
 /** 可选的底座自动压缩策略参数，通常读取自 `BasicCompactionEngine.config`。 */
 export interface BaselineCompactionPolicy {
   readonly thresholdRatio?: number | undefined
+  readonly retainTail?: boolean | undefined
+  readonly quoteRatio?: number | undefined
+  readonly quoteTokens?: number | undefined
   readonly retainRatio?: number | undefined
   readonly retainTokens?: number | undefined
   readonly headroomTokens?: number | undefined
@@ -65,7 +69,7 @@ export interface BaselineUsageSample {
 /**
  * 根据模型窗口与底座策略计算当前请求对应的自动压缩触发线及重置水位。
  * @param contextWindow - 日志或运行时解析到的上下文窗口大小；未知时走 850K / 175K 兜底。
- * @param explicitMaxTokens - `request/header` 显式声明的输出上限；缺省时不额外压缩阈值。
+ * @param explicitMaxTokens - `request/header` 显式声明的输出上限；仅在开启保留尾时扣除。
  * @param policy - 可选底座压缩策略覆盖。
  * @returns 触发阈值、重建保留尾长度与重置后总水位。
  */
@@ -82,16 +86,11 @@ export function resolveBaselineSpec(
     }
   }
   const thresholdRatio = policy.thresholdRatio ?? DEFAULT_BASELINE_THRESHOLD_RATIO
-  const retainRatio = policy.retainRatio ?? DEFAULT_BASELINE_RETAIN_RATIO
   const headroomTokens = policy.headroomTokens ?? DEFAULT_BASELINE_HEADROOM_TOKENS
-
-  const retainTailTokens = Math.max(
-    1,
-    Math.min(
-      contextWindow - 1,
-      policy.retainTokens ?? Math.floor(contextWindow * retainRatio),
-    ),
-  )
+  // 默认把近期对话引用写入检查点，显式保留尾时才按剩余消息预算计算。
+  const retainTailTokens = policy.retainTail
+    ? policy.retainTokens ?? Math.floor(Math.max(0, contextWindow - (explicitMaxTokens ?? 0)) * (policy.retainRatio ?? DEFAULT_BASELINE_RETAIN_RATIO))
+    : Math.min(policy.quoteTokens ?? DEFAULT_BASELINE_QUOTE_TOKENS, Math.floor(contextWindow * (policy.quoteRatio ?? DEFAULT_BASELINE_RETAIN_RATIO)))
   const summaryEstimate = Math.min(
     BASELINE_SUMMARY_OUTPUT_TOKENS * 4,
     DEFAULT_BASELINE_SUMMARY_CAP_TOKENS,
@@ -99,17 +98,9 @@ export function resolveBaselineSpec(
   )
   const retainTargetTokens = Math.min(contextWindow - 1, retainTailTokens + summaryEstimate)
 
-  const ratioThreshold = Math.floor(contextWindow * thresholdRatio)
-  let thresholdTokens = ratioThreshold
-  if (explicitMaxTokens !== undefined && Number.isFinite(explicitMaxTokens) && explicitMaxTokens > 0) {
-    const budgetCeiling = contextWindow - explicitMaxTokens - headroomTokens
-    if (budgetCeiling > retainTargetTokens) {
-      thresholdTokens = Math.min(ratioThreshold, Math.floor(budgetCeiling))
-    }
-  } else if (contextWindow - headroomTokens > retainTargetTokens) {
-    thresholdTokens = Math.min(ratioThreshold, Math.floor(contextWindow - headroomTokens))
-  }
-  thresholdTokens = Math.max(retainTargetTokens + 1, thresholdTokens)
+  // 宿主拒绝无可用预算的配置，历史日志缺少当时的模型覆盖值时只按比例估算。
+  const budget = contextWindow - headroomTokens
+  const thresholdTokens = Math.floor(Math.min(contextWindow * thresholdRatio, budget > 0 ? budget : contextWindow))
 
   return {
     thresholdTokens,

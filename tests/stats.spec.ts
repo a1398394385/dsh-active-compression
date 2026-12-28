@@ -25,7 +25,8 @@ function headerOf(id: string, agentPreset?: string): SessionHeader {
 }
 
 function compressEvent(seq: number, time: number, overrides: Partial<AccCompressData> = {}): SessionEvent {
-  return {
+  // 宿主将可忽略插件记录写入事件流，但刻意将其类型排除在 SessionEventMap 外。
+  const record = {
     type: ACC_COMPRESS_RECORD_TYPE,
     seq: SessionSeq(seq),
     time,
@@ -47,7 +48,8 @@ function compressEvent(seq: number, time: number, overrides: Partial<AccCompress
       supersedes: [],
       ...overrides,
     },
-  } as SessionEvent
+  }
+  return record as unknown as SessionEvent
 }
 
 interface AssistantOptions {
@@ -518,6 +520,23 @@ describe('acc stats collection', () => {
     await expect(collectAccStats(ctx, abortState.controller.signal)).rejects.toThrow('non-error-failure')
   })
 
+  it('小窗口无法满足默认预留量时按比例估算，剩余尾部预算不为负', () => {
+    for (const window of [16_384, 32_768]) {
+      expect(resolveBaselineSpec(window, undefined).thresholdTokens).toBe(Math.floor(window * 0.9))
+    }
+    expect(resolveBaselineSpec(32_768, 40_000, { retainTail: true }).retainTailTokens).toBe(0)
+  })
+
+  it('按 DSH 0.4 的压力线、引用上限和可选保留尾估算原生水位', () => {
+    expect(resolveBaselineSpec(1_000_000, 384_000)).toEqual({
+      thresholdTokens: 900_000, retainTailTokens: 32_768, retainTargetTokens: 47_768,
+    })
+    expect(resolveBaselineSpec(100_000, 10_000, { retainTail: true })).toEqual({
+      thresholdTokens: 67_232, retainTailTokens: 14_400, retainTargetTokens: 15_900,
+    })
+    expect(resolveBaselineSpec(100_000, undefined, { quoteRatio: 0.1, quoteTokens: 0 }).retainTailTokens).toBe(0)
+  })
+
   it('原生线触顶后同时计入摘要、缓存重建和普通请求差额', () => {
     const header = headerOf('cf-sawtooth')
     const events: SessionEvent[] = [
@@ -525,18 +544,8 @@ describe('acc stats collection', () => {
         type: 'request/context',
         seq: SessionSeq(1),
         time: 100,
-        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 100_000 },
+        data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
       } as never,
-      // 100K window: default headroom 65,536 leaves 34,464 < 80K; explicit policy in test or ratio=0.8:
-    ]
-    // Use 1_000_000 window -> 80% = 800K threshold, 16% + 15K = 175K retain target.
-    events[0] = {
-      type: 'request/context',
-      seq: SessionSeq(1),
-      time: 100,
-      data: { provider: 'acc-test', model: 'acc-mock', contextWindow: 1_000_000 },
-    } as never
-    events.push(
       // Round 1 reaches 450K, ACC #1 drops 350K (450K -> 100K).
       assistantEvent(10, { input: 2_000, output: 100, cacheRead: 448_000, tools: [{ id: 'c1', name: 'compress_context' }] }),
       compressEvent(11, 200, { tokensBefore: 450_000, tokensAfter: 100_000 }),
@@ -548,7 +557,7 @@ describe('acc stats collection', () => {
       assistantEvent(22, { input: 20_000, output: 10, cacheRead: 80_000 }), // cf=175K, p=100K => delta=75K (+4K summary)
       // Later prompt climbs to 300K (+200K); cf rises to 375K (not 1,050K!).
       assistantEvent(23, { input: 5_000, output: 10, cacheRead: 295_000 }), // delta=75K
-    )
+    ]
 
     const table = parseCloudPricing({
       version: 1,
@@ -564,7 +573,9 @@ describe('acc stats collection', () => {
         },
       ],
     })!
-    const { rows, savings } = extractSessionAccStats(header, events, createPricingLookup(table))
+    const { rows, savings } = extractSessionAccStats(header, events, createPricingLookup(table), {
+      baselinePolicy: { thresholdRatio: 0.8, retainTail: true },
+    })
     expect(rows).toHaveLength(2)
 
     const summary = summarizeAccRows(rows, savings)
@@ -666,18 +677,18 @@ describe('acc stats collection', () => {
       assistantEvent(12, { input: 150_000 }), // cf=600K, delta=450K
       assistantEvent(13, { input: 600_000, output: 10, tools: [{ id: 'c2', name: 'compress_context' }] }),
       compressEvent(14, 300, { tokensBefore: 600_000, tokensAfter: 150_000 }),
-      assistantEvent(15, { input: 150_000 }), // cf=175K, delta=25K
-      assistantEvent(16, { input: 550_000 }), // cf=575K, delta=25K
+      assistantEvent(15, { input: 150_000 }), // 引用与摘要合计 47,768，低于实际水位。
+      assistantEvent(16, { input: 550_000 }),
     ]
     const { rows, savings } = extractSessionAccStats(header, events)
     expect(rows).toHaveLength(2)
-    expect(savings[0]?.netSavedTokens).toBe(450_000 + 25_000 + 25_000 + 1_054_000 - 2 * 600_010)
+    expect(savings[0]?.netSavedTokens).toBe(450_000 + 2 * (47_768 - 150_000) + 1_054_000 - 2 * 600_010)
   })
 
   it('reads mounted BasicCompactionEngine policy in collectAccStats', async () => {
     const ctx = new Context()
     const engine = Object.assign(Object.create(BasicCompactionEngine.prototype), {
-      config: { thresholdRatio: 0.5, retainRatio: 0.2, retainTokens: undefined, headroomTokens: 0 },
+      config: { thresholdRatio: 0.5, retainTail: true, retainRatio: 0.2, retainTokens: undefined, headroomTokens: 0 },
     })
     ctx.provide('compaction', engine as never)
 

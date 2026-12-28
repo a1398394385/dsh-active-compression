@@ -24,7 +24,7 @@ import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { type SessionId } from '@deepseek-ai/dsh-session'
 import { PROVIDER, ROUTE, WindowAdapter, bulk, textReply, toolReply, userMessage } from './support.ts'
 import * as acc from '../src/index.ts'
@@ -146,7 +146,7 @@ describe('real Loader composition', () => {
 
     context = new Context()
     await mountAgentLoopTestDependencies(context)
-    await context.plugin(AgentLoop, { agents: [] })
+    await context.plugin(AgentLoop, {})
     await context.plugin(TokenMeter)
     context.llm.registerAdapter([PROVIDER], new WindowAdapter([
       toolReply('c1', 'context_status', {}),
@@ -174,7 +174,7 @@ describe('real Loader composition', () => {
     if (accEntry?.fiber === undefined) throw new Error('fixture: active-compression fiber missing')
     const fiberBefore = accEntry.fiber
 
-    const agent = await context.agentLoop.create(brandString<SessionId>('loader-hot'), ROUTE)
+    const agent = await createTestAgent(context, brandString<SessionId>('loader-hot'), ROUTE)
     agent.followup(userMessage(bulk('PROMPT_A ', 200)))
     await agent.whenIdle()
 

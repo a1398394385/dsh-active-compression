@@ -67,10 +67,8 @@ Here is what we drew from the literature and how it translates into our design:
 
 ### Scope & Future Directions
 
-To keep `v0.4.0` focused and reliable, several research directions are intentionally left outside the package for now:
-
 - **Primary sessions only**: Subagent sessions already provide natural branch isolation in DSH and stay on their own compaction composition.
-- **PTC mode not supported yet**: Presets using `@deepseek-ai/dsh-tool-registry-ptc` (Programmatic Tool Calling, exposing only `run_code` at the top level) are not supported for ACC takeover yet; the settings panel marks them as unsupported and blocks switching, and runtime PTC sessions stay on native DSH compaction.
+- **PTC mode**. Enable ACC for the DSH 0.4 PTC preset in Settings. The model calls `tools.context_status` and `tools.compress_context` inside `run_code`. Native compaction takes over if access is restricted. Legacy `agent-tool-presentation` PTC presets remain unsupported.
 - **No weight training or external lossless recall yet**: Offline summary-guide optimization (ACON), external memory with `query_memory` recall (ACM), and 25% / 50% / 75% breakpoint-resume regression suites (CompAct-Bench) remain open directions for future iterations.
 
 ## Benchmarks
@@ -117,12 +115,12 @@ Full report, source audit, and screenshots: [benchmarks/mc-clone-track-s/REPORT.
 
 ## Installation
 
-> Compatibility: DSH `>=0.3.0-rc.2 <0.4.0` (PTC-mode presets are not supported yet)
+> Compatibility: DSH `>=0.4.0-rc.1 <0.5.0`
 
 ### Option 1: Install from npm (recommended)
 
 ```sh
-dsh plugin add dsh-active-compression
+dsh plugin --profile web add dsh-active-compression
 ```
 
 ### Option 2: Install from GitHub
@@ -141,7 +139,7 @@ Copy and send the prompt below to your AI coding assistant (such as DSH, Claude 
 Please install and enable the dsh-active-compression plugin in my current DSH (DeepSeek Harness) environment:
 
 1. Fetch the plugin from GitHub: [https://github.com/a1398394385/dsh-active-compression](https://github.com/a1398394385/dsh-active-compression)
-2. Verify my DSH version satisfies >=0.3.0-rc.2 <0.4.0, install dependencies, and build the package if needed (pnpm install && pnpm run build).
+2. Verify my DSH version satisfies >=0.4.0-rc.1 <0.5.0, install dependencies, and build the package if needed (pnpm install && pnpm run build).
 3. Mount dsh-active-compression at my DSH profile root while keeping @deepseek-ai/dsh-compaction-basic available as the native fallback engine.
 4. Show me how to switch my target Preset to ACC in Settings -> ACC compaction (or, with my confirmation, update the target Preset to set compaction-basic to auto: false and disable dsh-command-compact).
 5. Verify the plugin loads cleanly with no errors and report the modified file paths.
