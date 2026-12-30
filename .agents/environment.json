@@ -1,0 +1,3 @@
+{
+  "install": "if ! command -v bwrap >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then if [ \"$(id -u)\" -eq 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap; else sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap; fi; fi && pnpm install --frozen-lockfile"
+}
